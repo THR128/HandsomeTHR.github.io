@@ -101,5 +101,25 @@ namespace GamepadMouse
             Sensitivity = v;
             Note = "灵敏度 " + Sensitivity.ToString("0.00") + "（速度 " + (cfg.MaxSpeed * Sensitivity).ToString("0") + " px/s）";
         }
+
+        /// <summary>界面上改映射后清边沿状态，避免下一帧把旧状态当成"刚按下"。</summary>
+        public void Reset()
+        {
+            prevLeft = false;
+            prevRight = false;
+            prevMiddle = false;
+            prevDouble = false;
+            prevSensDown = false;
+            prevSensUp = false;
+            prevPause = false;
+            exitHeld = false;
+        }
+
+        public void SetSensitivity(double value)
+        {
+            if (value < cfg.SensitivityMin) value = cfg.SensitivityMin;
+            if (value > cfg.SensitivityMax) value = cfg.SensitivityMax;
+            Sensitivity = value;
+        }
     }
 }
