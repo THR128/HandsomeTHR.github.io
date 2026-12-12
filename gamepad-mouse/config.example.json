@@ -1,0 +1,37 @@
+{
+  "backend": "auto",
+  "deviceIndex": -1,
+  "pollHz": 200,
+  "deadzone": 0.18,
+  "curve": 1.8,
+  "maxSpeed": 1600,
+  "sensitivity": 1,
+  "sensitivityStep": 0.25,
+  "sensitivityMin": 0.25,
+  "sensitivityMax": 4,
+  "invertMoveX": false,
+  "invertMoveY": false,
+  "scrollDeadzone": 0.3,
+  "scrollRate": 5,
+  "invertScrollX": false,
+  "invertScrollY": false,
+  "doubleClickMs": 40,
+  "exitHoldMs": 800,
+  "winmmFlipY": true,
+  "winmmAxes": {
+    "moveX": "X",
+    "moveY": "Y",
+    "scrollX": "Z",
+    "scrollY": "R"
+  },
+  "bindings": {
+    "leftClick": "A",
+    "rightClick": "B",
+    "doubleClick": "X",
+    "middleClick": "Y",
+    "sensitivityDown": "LB",
+    "sensitivityUp": "RB",
+    "pause": "Back",
+    "exit": "Start"
+  }
+}
