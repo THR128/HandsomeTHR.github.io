@@ -47,6 +47,9 @@ namespace GamepadMouse
             Section("界面引擎 / 学习绑定 / 漂移校准");
             CheckEngine(cfg);
 
+            Section("游戏模式判定");
+            CheckGameMode(cfg);
+
             Section("配置读写");
             CheckConfigRoundTrip(cfg, configPath);
 
@@ -322,6 +325,55 @@ namespace GamepadMouse
             Check("死区建议值：无漂移时有下限 5%", Math.Abs(m2 - 0.05) < 0.001, Math.Round(m2 * 100) + "%");
             Engine.SuggestDeadzones(0.9, 0.9, out m3, out s3);
             Check("死区建议值：漂移极大时封顶 50%", Math.Abs(m3 - 0.50) < 0.001, Math.Round(m3 * 100) + "%");
+        }
+
+        private static void CheckGameMode(Config cfg)
+        {
+            Config c = new Config();
+            string reason;
+
+            c.GameMode.Enabled = false;
+            Check("游戏模式：关掉后一律不判定",
+                !GameDetector.Decide(true, true, "game.exe", c, out reason), "reason = " + reason);
+
+            c.GameMode.Enabled = true;
+            Check("游戏模式：独占全屏判为游戏",
+                GameDetector.Decide(true, false, "Game.exe", c, out reason), reason);
+            Check("游戏模式：无边框全屏判为游戏",
+                GameDetector.Decide(false, true, "Game.exe", c, out reason), reason);
+            Check("游戏模式：窗口化普通程序不判",
+                !GameDetector.Decide(false, false, "notepad.exe", c, out reason), "reason = " + reason);
+
+            c.GameMode.GameProcesses = new string[] { "tslgame.exe" };
+            Check("游戏模式：游戏列表命中（大小写不敏感）",
+                GameDetector.Decide(false, false, "TslGame.exe", c, out reason), reason);
+
+            c.GameMode.IgnoreProcesses = new string[] { "chrome.exe" };
+            Check("游戏模式：忽略列表能压掉全屏判定",
+                !GameDetector.Decide(true, true, "chrome.exe", c, out reason), reason);
+
+            c.GameMode.DetectD3DFullscreen = false;
+            c.GameMode.DetectBorderlessFullscreen = false;
+            Check("游戏模式：两个全屏开关都关时不判",
+                !GameDetector.Decide(true, true, "Game.exe", c, out reason), "reason = " + reason);
+
+            // 让路逻辑：强制命中游戏时，按键不能落到鼠标上
+            Engine ge = new Engine(new Config());
+            ge.SetDryRun(true);
+            ge.ForceGameMode = true;
+            PadState gs = new PadState();
+            gs.Connected = true;
+            gs.Add("A");
+            ge.Tick(gs, true, 0.01);
+            Check("游戏中按 A 不会点鼠标", !ge.LeftHeld && ge.GameModeActive,
+                "LeftHeld = " + ge.LeftHeld + "，GameModeActive = " + ge.GameModeActive);
+
+            ge.ForceGameMode = false;
+            ge.Tick(gs, true, 0.01);
+            Check("退出游戏后按键恢复接管", ge.LeftHeld, "LeftHeld = " + ge.LeftHeld);
+
+            string proc = GameDetector.ProcessNameOfWindow(Native.GetForegroundWindow());
+            Console.WriteLine("  [信息] 当前前台进程：" + (proc.Length == 0 ? "（读不到）" : proc));
         }
 
         private static void CheckConfigRoundTrip(Config cfg, string configPath)
