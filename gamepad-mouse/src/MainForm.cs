@@ -13,7 +13,7 @@ namespace GamepadMouse
         private static readonly Color Accent = Color.FromArgb(7, 193, 96);
         private static readonly Color Muted = Color.FromArgb(110, 120, 130);
         private static readonly Color PageBg = Color.FromArgb(246, 248, 249);
-        private const string Version = "1.2.0";
+        private const string Version = "1.2.1";
         private const string ReadmeUrl = "https://github.com/THR128/HandsomeTHR.github.io/tree/main/gamepad-mouse";
 
         private static readonly string[,] Actions =
@@ -43,6 +43,7 @@ namespace GamepadMouse
         private CheckBox trayCheck;
         private NotifyIcon tray;
         private bool exiting;
+        private readonly bool startHidden;
 
         private readonly Dictionary<string, Label> bindingValues = new Dictionary<string, Label>();
         private readonly Dictionary<string, Button> bindingEditButtons = new Dictionary<string, Button>();
@@ -68,10 +69,11 @@ namespace GamepadMouse
         private CheckBox invertScrollX;
         private CheckBox invertScrollY;
 
-        public MainForm(Config config, string path)
+        public MainForm(Config config, string path, bool startHidden)
         {
             cfg = config;
             configPath = path;
+            this.startHidden = startHidden;
 
             engine = new Engine(cfg);
             engine.Log += OnEngineLog;
@@ -807,8 +809,19 @@ namespace GamepadMouse
 
         // ---------------- 托盘 / 退出 ----------------
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (startHidden)
+            {
+                ShowInTaskbar = false;
+                Hide();
+            }
+        }
+
         private void ShowFromTray()
         {
+            ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
