@@ -13,7 +13,7 @@ namespace GamepadMouse
         private static readonly Color Accent = Color.FromArgb(7, 193, 96);
         private static readonly Color Muted = Color.FromArgb(110, 120, 130);
         private static readonly Color PageBg = Color.FromArgb(246, 248, 249);
-        private const string Version = "1.1.1";
+        private const string Version = "1.2.0";
         private const string ReadmeUrl = "https://github.com/THR128/HandsomeTHR.github.io/tree/main/gamepad-mouse";
 
         private static readonly string[,] Actions =
@@ -61,6 +61,8 @@ namespace GamepadMouse
         private Button driftButton;
         private bool loading;
         private Label liveInputLabel;
+        private CheckBox gameModeCheck;
+        private Label gameStatusLabel;
         private CheckBox invertMoveX;
         private CheckBox invertMoveY;
         private CheckBox invertScrollX;
@@ -92,7 +94,7 @@ namespace GamepadMouse
             SuspendLayout();
 
             Text = "手柄当鼠标 " + Version;
-            ClientSize = new Size(660, 776);
+            ClientSize = new Size(660, 806);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -132,6 +134,7 @@ namespace GamepadMouse
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 Color c = !engine.Running ? Color.FromArgb(180, 187, 194)
+                    : engine.GameModeActive ? Color.FromArgb(240, 170, 30)
                     : (engine.Connected ? (engine.Paused ? Color.FromArgb(240, 170, 30) : Accent)
                                         : Color.FromArgb(180, 187, 194));
                 using (SolidBrush b = new SolidBrush(c)) e.Graphics.FillEllipse(b, 0, 0, 11, 11);
@@ -145,7 +148,7 @@ namespace GamepadMouse
             header.Controls.Add(statusLabel);
 
             // --- 状态 ---
-            GroupBox g1 = Section("状态", 82, 84);
+            GroupBox g1 = Section("状态", 82, 112);
             Controls.Add(g1);
 
             padLabel = Field(g1, 14, 22, 366);
@@ -156,8 +159,23 @@ namespace GamepadMouse
             liveInputLabel.ForeColor = Muted;
             liveInputLabel.TextAlign = ContentAlignment.MiddleRight;
 
+            gameModeCheck = new CheckBox();
+            gameModeCheck.Text = "游戏模式（全屏 / 游戏进程时自动让路）";
+            gameModeCheck.SetBounds(14, 76, 330, 24);
+            gameModeCheck.ForeColor = Color.FromArgb(28, 36, 44);
+            gameModeCheck.CheckedChanged += delegate
+            {
+                if (loading) return;
+                cfg.GameMode.Enabled = gameModeCheck.Checked;
+            };
+            g1.Controls.Add(gameModeCheck);
+
+            gameStatusLabel = Field(g1, 350, 78, 254);
+            gameStatusLabel.ForeColor = Muted;
+            gameStatusLabel.TextAlign = ContentAlignment.MiddleRight;
+
             // --- 按键映射 ---
-            GroupBox g2 = Section("按键映射（点「改」，再按手柄上的键）", 176, 302);
+            GroupBox g2 = Section("按键映射（点「改」，再按手柄上的键）", 204, 302);
             Controls.Add(g2);
 
             for (int i = 0; i < Actions.GetLength(0); i++)
@@ -196,7 +214,7 @@ namespace GamepadMouse
             }
 
             // --- 手感 ---
-            GroupBox g3 = Section("手感", 486, 206);
+            GroupBox g3 = Section("手感", 516, 206);
             Controls.Add(g3);
 
             speedBar = SliderRow(g3, 20, "光标速度", 4, 80, out speedValue);
@@ -256,7 +274,7 @@ namespace GamepadMouse
             // --- 底部 ---
             startPauseButton = new Button();
             startPauseButton.Text = "暂停";
-            startPauseButton.SetBounds(20, 706, 150, 38);
+            startPauseButton.SetBounds(20, 736, 150, 38);
             startPauseButton.FlatStyle = FlatStyle.Flat;
             startPauseButton.FlatAppearance.BorderSize = 0;
             startPauseButton.BackColor = Accent;
@@ -267,29 +285,29 @@ namespace GamepadMouse
 
             Button save = new Button();
             save.Text = "保存配置";
-            save.SetBounds(186, 710, 104, 30);
+            save.SetBounds(186, 740, 104, 30);
             save.Click += delegate { SaveConfig(false); };
             Controls.Add(save);
 
             Button reset = new Button();
             reset.Text = "恢复默认";
-            reset.SetBounds(298, 710, 104, 30);
+            reset.SetBounds(298, 740, 104, 30);
             reset.Click += delegate { ResetToDefaults(); };
             Controls.Add(reset);
 
             Button openCfg = new Button();            openCfg.Text = "打开配置";
-            openCfg.SetBounds(410, 710, 104, 30);
+            openCfg.SetBounds(410, 740, 104, 30);
             openCfg.Click += delegate { OpenConfigFile(); };
             Controls.Add(openCfg);
 
             trayCheck = new CheckBox();
             trayCheck.Text = "关闭窗口时缩到托盘";
-            trayCheck.SetBounds(524, 714, 126, 24);
+            trayCheck.SetBounds(524, 744, 126, 24);
             trayCheck.Checked = true;
             Controls.Add(trayCheck);
 
             hintLabel = new Label();
-            hintLabel.SetBounds(20, 746, 620, 20);
+            hintLabel.SetBounds(20, 776, 620, 20);
             hintLabel.ForeColor = Muted;
             hintLabel.Text = "配置文件：" + configPath;
             Controls.Add(hintLabel);
@@ -475,6 +493,7 @@ namespace GamepadMouse
             invertMoveY.Checked = cfg.InvertMoveY;
             invertScrollX.Checked = cfg.InvertScrollX;
             invertScrollY.Checked = cfg.InvertScrollY;
+            gameModeCheck.Checked = cfg.GameMode.Enabled;
 
             UpdateSensText();
         }
@@ -757,6 +776,20 @@ namespace GamepadMouse
                 ? "输入 " + engine.LiveMoveX.ToString("0.00") + ", " + engine.LiveMoveY.ToString("0.00")
                   + " · 死区 " + deadzoneBar.Value + "%"
                 : "";
+
+            if (!cfg.GameMode.Enabled)
+            {
+                gameStatusLabel.Text = "游戏模式：已关闭";
+            }
+            else if (engine.GameModeActive)
+            {
+                gameStatusLabel.Text = "游戏中，手柄让路";
+            }
+            else
+            {
+                string fg = engine.ForegroundProcess;
+                gameStatusLabel.Text = "待命" + (string.IsNullOrEmpty(fg) ? "" : " · " + fg);
+            }
 
             backendLabel.Text = "后端：" + engine.Backend;
             UpdateSensText();
