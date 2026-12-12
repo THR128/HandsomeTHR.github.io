@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace GamepadMouse
 {
@@ -17,6 +18,7 @@ namespace GamepadMouse
         public bool SelfTest;
         public bool WriteConfig;
         public bool DryRun;
+        public bool Ui;
         public string Backend;
         public int DeviceIndex = int.MinValue;
         public int PollHz = int.MinValue;
@@ -61,6 +63,9 @@ namespace GamepadMouse
                         break;
                     case "--dry-run":
                         o.DryRun = true;
+                        break;
+                    case "--ui":
+                        o.Ui = true;
                         break;
                     case "--config":
                         {
@@ -134,21 +139,36 @@ namespace GamepadMouse
 
     internal static class ConsoleHelper
     {
+        /// <summary>
+        /// 这是个 GUI 子系统程序（winexe），本身不带控制台。命令行模式下：
+        /// 父进程给了 stdout 句柄（重定向/管道）就直接用，否则附着到父控制台。
+        /// </summary>
         public static void Init()
         {
-            try { Console.OutputEncoding = new UTF8Encoding(false); }
-            catch (IOException) { }
-            catch (NotSupportedException) { }
+            IntPtr h = Native.GetStdHandle(-11);
+            bool hasHandle = h != IntPtr.Zero && h.ToInt64() != -1;
+            if (!hasHandle) Native.AttachConsole(-1);
+
+            try
+            {
+                StreamWriter w = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+                w.AutoFlush = true;
+                Console.SetOut(w);
+                Console.SetError(w);
+            }
+            catch (Exception) { }
         }
 
         private static void Write(string prefix, string text, ConsoleColor color)
         {
-            bool colored = !Console.IsOutputRedirected;
+            bool colored = false;
+            try { colored = !Console.IsOutputRedirected; } catch (Exception) { }
             if (colored) Console.ForegroundColor = color;
             Console.WriteLine(prefix + text);
             if (colored) Console.ResetColor();
         }
 
+        public static void Line(string text) { Write("", text, ConsoleColor.Gray); }
         public static void Info(string text) { Write("", text, ConsoleColor.Gray); }
         public static void Warn(string text) { Write("[提示] ", text, ConsoleColor.Yellow); }
         public static void Error(string text) { Write("[错误] ", text, ConsoleColor.Red); }
@@ -158,10 +178,18 @@ namespace GamepadMouse
     {
         private static volatile bool cancelRequested;
 
+        [STAThread]
         private static int Main(string[] args)
         {
-            ConsoleHelper.Init();
             Options opt = Options.Parse(args);
+            bool uiMode = args.Length == 0 || opt.Ui;
+
+            if (uiMode && !opt.Help && opt.Errors.Count == 0)
+            {
+                return RunUi(opt);
+            }
+
+            ConsoleHelper.Init();
 
             if (opt.Help)
             {
@@ -223,9 +251,23 @@ namespace GamepadMouse
             return RunLoop(cfg, configPath, opt.Seconds, opt.DryRun);
         }
 
-        private static string DefaultConfigPath()
+        private static int RunUi(Options opt)
         {
-            string dir = null;
+            string configPath = opt.ConfigPath ?? DefaultConfigPath();
+            Config cfg = Config.Load(configPath, true);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            using (MainForm form = new MainForm(cfg, configPath))
+            {
+                Application.Run(form);
+            }
+            return 0;
+        }
+
+        private static string DefaultConfigPath()
+        {            string dir = null;
             try { dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location); }
             catch (Exception) { }
             if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
@@ -238,7 +280,8 @@ namespace GamepadMouse
             Console.WriteLine();
             Console.WriteLine("用法：GamepadMouse.exe [选项]");
             Console.WriteLine();
-            Console.WriteLine("  （无选项）        开始把 Xbox / 其它手柄当鼠标用");
+            Console.WriteLine("  （无选项）        打开图形界面");
+            Console.WriteLine("  --ui              打开图形界面");
             Console.WriteLine("  --list            列出手柄后端与已连接设备");
             Console.WriteLine("  --monitor         监视模式：实时打印摇杆与按键，排查映射用");
             Console.WriteLine("  --selftest        自检：结构体、注入、死区、滚轮、按键、配置");
@@ -311,28 +354,20 @@ namespace GamepadMouse
 
         private static int RunLoop(Config cfg, string configPath, double seconds, bool dryRun)
         {
-            Native.timeBeginPeriod(1);
-
-            Mouse mouse = new Mouse();
-            mouse.DryRun = dryRun;
-            Pointer pointer = new Pointer(cfg, mouse);
-            ButtonRouter router = new ButtonRouter(cfg, mouse);
-            PadManager pads = new PadManager(cfg);
-            PadState st = new PadState();
-
             Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e)
             {
                 e.Cancel = true;
                 cancelRequested = true;
             };
 
-            Console.WriteLine("== 手柄当鼠标 ==");
-            Console.WriteLine("配置：" + configPath);
-            Console.WriteLine("后端：" + cfg.Backend + "（auto = 先 XInput，找不到再 WinMM）");
-            Console.WriteLine("左摇杆 = 移动光标    右摇杆 = 滚轮");
-            Console.WriteLine("按键：" + BindSummary(cfg));
-            Console.WriteLine("灵敏度 " + router.Sensitivity.ToString("0.00", CultureInfo.InvariantCulture)
-                + "，满杆 " + (cfg.MaxSpeed * router.Sensitivity).ToString("0", CultureInfo.InvariantCulture) + " px/s");
+            ConsoleHelper.Info("== 手柄当鼠标 ==");
+            ConsoleHelper.Info("配置：" + configPath);
+            ConsoleHelper.Info("后端：" + cfg.Backend + "（auto = 先 XInput，找不到再 WinMM）");
+            ConsoleHelper.Info("左摇杆 = 移动光标    右摇杆 = 滚轮");
+            ConsoleHelper.Info("按键：" + BindSummary(cfg));
+            ConsoleHelper.Info("灵敏度 " + cfg.Sensitivity.ToString("0.00", CultureInfo.InvariantCulture)
+                + "，满杆 " + (cfg.MaxSpeed * cfg.Sensitivity).ToString("0", CultureInfo.InvariantCulture) + " px/s");
+            ConsoleHelper.Info("提示：不带参数直接运行会打开图形界面，界面上点「改」就能重绑按键。");
             if (dryRun) ConsoleHelper.Warn("试运行模式：只打日志，不会真的移动光标或点击。");
             if (cfg.Backend == "auto" || cfg.Backend == "xinput")
             {
@@ -349,16 +384,21 @@ namespace GamepadMouse
                     ConsoleHelper.Info("提示：槽位 " + slots[0] + " 报「已连接」。有些机器上这是合成/虚拟手柄（读数永远不动），真手柄接到别的槽位时用 --device 指定。");
                 }
             }
-            if (!double.IsNaN(seconds)) ConsoleHelper.Info("将在 " + seconds.ToString("0.#", CultureInfo.InvariantCulture) + " 秒后自动退出。");
-            Console.WriteLine("Ctrl+C 退出。");
-            Console.WriteLine();
+            if (!double.IsNaN(seconds))
+                ConsoleHelper.Info("将在 " + seconds.ToString("0.#", CultureInfo.InvariantCulture) + " 秒后自动退出。");
+            ConsoleHelper.Info("Ctrl+C 退出。");
+            ConsoleHelper.Info("");
+
+            Engine engine = new Engine(cfg);
+            engine.SetDryRun(dryRun);
+            engine.Log += delegate(string m)
+            {
+                if (!string.IsNullOrEmpty(m)) ConsoleHelper.Info(m);
+            };
 
             Stopwatch sw = Stopwatch.StartNew();
-            double last = sw.Elapsed.TotalSeconds;
             double nextHeartbeat = 10;
-            bool wasConnected = false;
-            string lastMsg = "";
-            int sleepMs = Math.Max(1, 1000 / cfg.PollHz);
+            engine.Start();
 
             try
             {
@@ -369,55 +409,22 @@ namespace GamepadMouse
                         ConsoleHelper.Info("已到指定运行时长，自动退出。");
                         break;
                     }
+                    if (engine.ExitRequested) break;
 
-                    bool connected = pads.Poll(st);
-                    string msg = pads.TakeMessage();
-                    if (msg.Length > 0 && msg != lastMsg) { ConsoleHelper.Info(msg); lastMsg = msg; }
-                    if (msg.Length == 0) lastMsg = "";
-
-                    if (!connected)
+                    if (sw.Elapsed.TotalSeconds >= nextHeartbeat)
                     {
-                        if (wasConnected)
-                        {
-                            mouse.ReleaseAll();
-                            wasConnected = false;
-                        }
-                        st.Clear();
-                        Thread.Sleep(50);
-                        continue;
+                        nextHeartbeat += 10;
+                        ConsoleHelper.Info("运行中：" + engine.Backend + "，灵敏度 "
+                            + engine.Sensitivity.ToString("0.00", CultureInfo.InvariantCulture)
+                            + (engine.Paused ? "，已暂停" : ""));
                     }
 
-                    if (!wasConnected)
-                    {
-                        wasConnected = true;
-                        Native.timeBeginPeriod(1);
-                    }
-
-                    double now = sw.Elapsed.TotalSeconds;
-                    double dt = now - last;
-                    last = now;
-
-                    router.Update(st, DateTime.UtcNow);
-                    if (router.Note != null) ConsoleHelper.Info(router.Note);
-                    if (router.ExitRequested) break;
-
-                    if (!router.Paused) pointer.Apply(st, router.Sensitivity, dt);
-
-                    if (now >= nextHeartbeat)
-                    {
-                        nextHeartbeat = now + 10;
-                        ConsoleHelper.Info("运行中：" + pads.CurrentBackend + "，灵敏度 "
-                            + router.Sensitivity.ToString("0.00", CultureInfo.InvariantCulture)
-                            + (router.Paused ? "，已暂停" : ""));
-                    }
-
-                    Thread.Sleep(sleepMs);
+                    Thread.Sleep(100);
                 }
             }
             finally
             {
-                mouse.ReleaseAll();
-                Native.timeEndPeriod(1);
+                engine.Stop();
             }
 
             ConsoleHelper.Info("已退出，鼠标按键都已释放。");
