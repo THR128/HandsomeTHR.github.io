@@ -19,6 +19,7 @@ namespace GamepadMouse
         public bool WriteConfig;
         public bool DryRun;
         public bool Ui;
+        public bool GameCheck;
         public string Backend;
         public int DeviceIndex = int.MinValue;
         public int PollHz = int.MinValue;
@@ -66,6 +67,9 @@ namespace GamepadMouse
                         break;
                     case "--ui":
                         o.Ui = true;
+                        break;
+                    case "--gamecheck":
+                        o.GameCheck = true;
                         break;
                     case "--config":
                         {
@@ -182,9 +186,14 @@ namespace GamepadMouse
         private static int Main(string[] args)
         {
             Options opt = Options.Parse(args);
-            bool uiMode = args.Length == 0 || opt.Ui;
 
-            if (uiMode && !opt.Help && opt.Errors.Count == 0)
+            // 只有"纯命令行动作"才走控制台；--config / --backend 这类也算界面参数
+            bool cliAction = opt.Help || opt.List || opt.Monitor || opt.SelfTest
+                             || opt.GameCheck || opt.WriteConfig
+                             || opt.DryRun || !double.IsNaN(opt.Seconds);
+            bool uiMode = opt.Ui || (!cliAction && opt.Errors.Count == 0);
+
+            if (uiMode)
             {
                 return RunUi(opt);
             }
@@ -243,6 +252,11 @@ namespace GamepadMouse
             {
                 return RunMonitor(cfg, opt.Seconds);
             }
+            if (opt.GameCheck)
+            {
+                PrintGameCheck(cfg);
+                return 0;
+            }
             if (opt.WriteConfig && !opt.List && !opt.SelfTest && !opt.Monitor)
             {
                 return 0;
@@ -254,16 +268,31 @@ namespace GamepadMouse
         private static int RunUi(Options opt)
         {
             string configPath = opt.ConfigPath ?? DefaultConfigPath();
-            Config cfg = Config.Load(configPath, true);
-
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
-            using (MainForm form = new MainForm(cfg, configPath))
+            try
             {
-                Application.Run(form);
+                Config cfg = Config.Load(configPath, true);
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+
+                using (MainForm form = new MainForm(cfg, configPath))
+                {
+                    Application.Run(form);
+                }
+                return 0;
             }
-            return 0;
+            catch (Exception ex)
+            {
+                // GUI 子系统没有控制台，异常必须弹出来，不能悄悄死掉
+                try
+                {
+                    MessageBox.Show("启动失败：\n" + ex.GetType().Name + ": " + ex.Message
+                        + "\n\n配置：" + configPath, "手柄当鼠标",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch (Exception) { }
+                return 1;
+            }
         }
 
         private static string DefaultConfigPath()
@@ -284,6 +313,7 @@ namespace GamepadMouse
             Console.WriteLine("  --ui              打开图形界面");
             Console.WriteLine("  --list            列出手柄后端与已连接设备");
             Console.WriteLine("  --monitor         监视模式：实时打印摇杆与按键，排查映射用");
+            Console.WriteLine("  --gamecheck       看游戏模式现在判定成什么、依据是什么");
             Console.WriteLine("  --selftest        自检：结构体、注入、死区、滚轮、按键、配置");
             Console.WriteLine("  --write-config    写出配置文件后退出");
             Console.WriteLine("  --config <路径>   指定配置文件（默认 exe 同目录 config.json）");
@@ -299,8 +329,40 @@ namespace GamepadMouse
             Console.WriteLine("运行中：Ctrl+C 退出；手柄 Start 按住 0.8 秒也会退出。");
         }
 
-        private static void PrintList()
+        private static void PrintGameCheck(Config cfg)
         {
+            int state = 0;
+            int hr = 1;
+            try { hr = Native.SHQueryUserNotificationState(out state); }
+            catch (Exception) { }
+
+            IntPtr fg = Native.GetForegroundWindow();
+            string proc = GameDetector.ProcessNameOfWindow(fg);
+            bool fullscreen = GameDetector.IsFullscreenWindow(fg);
+
+            string reason;
+            bool active = GameDetector.Decide(state == 3, fullscreen, proc, cfg, out reason);
+
+            ConsoleHelper.Info("== 游戏模式探测 ==");
+            ConsoleHelper.Info("SHQueryUserNotificationState = " + state
+                + (hr == 0 ? "" : "（调用失败 hr=" + hr + "）")
+                + (state == 3 ? "，处于独占全屏 D3D" : ""));
+            ConsoleHelper.Info("前台进程：" + (proc.Length == 0 ? "（读不到）" : proc));
+            ConsoleHelper.Info("全屏窗口：" + (fullscreen ? "是" : "否"));
+            ConsoleHelper.Info("游戏列表：" + (cfg.GameMode.GameProcesses.Length == 0
+                ? "（空）" : string.Join(", ", cfg.GameMode.GameProcesses)));
+            ConsoleHelper.Info("忽略列表：" + string.Join(", ", cfg.GameMode.IgnoreProcesses));
+            ConsoleHelper.Info("开关：enabled=" + cfg.GameMode.Enabled
+                + "，D3D 全屏=" + cfg.GameMode.DetectD3DFullscreen
+                + "，无边框全屏=" + cfg.GameMode.DetectBorderlessFullscreen
+                + "，游戏中让路=" + cfg.GameMode.SuppressDuringGame);
+            ConsoleHelper.Info("判定：" + (active ? "游戏进行中 → 手柄让路" : "不是游戏 → 正常接管"));
+            if (reason.Length > 0) ConsoleHelper.Info("依据：" + reason);
+            ConsoleHelper.Info("");
+            ConsoleHelper.Info("误判就往 config.json 的 gameMode.gameProcesses / ignoreProcesses 里加进程名。");
+        }
+
+        private static void PrintList()        {
             Console.WriteLine("== 已注册的手柄后端 ==");
             foreach (string line in XInputBackend.Probe()) Console.WriteLine(line);
             Console.WriteLine();
