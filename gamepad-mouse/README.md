@@ -15,7 +15,7 @@
 ## 界面长什么样
 
 ```
-┌ 手柄当鼠标 v1.1.0 ────────────────● 运行中 ┐
+┌ 手柄当鼠标 v1.1.1 ────────────────● 运行中 ┐
 │ 状态：手柄 / 后端 / 实时输入 / 死区        │
 │ 按键映射：8 行，每行 [当前键] [改] [清空]   │
 │ 手感：速度·滚轮·摇杆死区·滚轮死区·曲线      │
@@ -178,8 +178,13 @@ gamepad-mouse/
     Program.cs     入口、命令行、控制台模式
   build.ps1       编译脚本（.NET Framework 自带 csc，GUI 子系统）
   build.cmd       双击版构建
+  icon.ico        应用图标（16~256 多尺寸）
+  design/         图标母图（1024px）
+  tools/          make_icon_from_image.py 把方形母图转成 ico；make_icon.py 是手绘兜底版
   dist/           GamepadMouse.exe + config.json
   config.example.json
 ```
+
+图标用的是豆包 Seedream（火山方舟 `doubao-seedream-5-0-pro`）生成的母图，`tools/make_icon_from_image.py` 负责转多尺寸 ico。
 
 重新编译：双击 `build.cmd`，或 `powershell -ExecutionPolicy Bypass -File build.ps1`。需要 .NET Framework 4（Win10/11 自带）。不想用了直接删目录，不写注册表、不装服务。
