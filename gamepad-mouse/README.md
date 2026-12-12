@@ -1,16 +1,33 @@
 # 手柄当鼠标（GamepadMouse）
 
-把 Xbox 手柄（以及多数其它手柄）当鼠标用的 Windows 小工具。左手柄移动光标、右手柄滚轮、按键映射成鼠标键，映射和手感全部写在 `config.json` 里。
+把 Xbox 手柄（以及多数其它手柄）当鼠标用的 Windows 小工具。**带图形界面**：点一下按钮、按一下手柄上的键就完成改键；死区、曲线、速度都能拖滑块调；还有一键「自动测漂移」，专门治摇杆自己飘的毛病。
 
 单文件 exe，不依赖 .NET 运行时安装以外的任何东西，也不需要 DSH、Steam 或任何驱动。
 
 ## 快速开始
 
-1. 双击 `dist\GamepadMouse.exe`（首次会在旁边生成 `config.json`）。
-2. 手柄连上，窗口里出现「已连接 …」就可以用了。
-3. 退出：手柄 `Start` 按住 0.8 秒，或按 `Ctrl+C`。
+1. 双击 `dist\GamepadMouse.exe`，弹出主界面。
+2. 手柄连上，左上角状态点变绿、显示「运行中」，直接就能用。
+3. 不想用了点界面上的「暂停」，或者关掉窗口（默认缩到托盘，右下角图标双击能回来）。
 
-想要开机自启，就把这个 exe 的快捷方式丢进 `shell:startup`。
+开机自启：把 exe 的快捷方式丢进 `shell:startup`。
+
+## 界面长什么样
+
+```
+┌ 手柄当鼠标 v1.1.0 ────────────────● 运行中 ┐
+│ 状态：手柄 / 后端 / 实时输入 / 死区        │
+│ 按键映射：8 行，每行 [当前键] [改] [清空]   │
+│ 手感：速度·滚轮·摇杆死区·滚轮死区·曲线      │
+│      + 反转四开关 + [自动测漂移]            │
+└ [暂停] [保存配置] [恢复默认] [打开配置] ────┘
+```
+
+- **改键**：点某行的「改」，按钮变成「按键…」，这时按手柄上任意一个键就绑上了（自动存盘）；再点一次是取消。点「清空」表示这个功能不要了。
+- **调手感**：五个滑块，拖动立即生效，松手不用保存（点「保存配置」才写文件）。
+- **自动测漂移**：点一下，界面提示「2 秒内别碰摇杆」，采样完自动按你的漂移量算死区并保存——见下面「漂移」。
+- **状态栏**里「输入 0.08, -0.02 · 死区 18%」是实时读数，一眼看出漂移有没有被吃掉。
+- 关闭窗口默认缩到托盘；托盘图标右键有「显示窗口 / 暂停·继续 / 退出」。
 
 ## 默认映射
 
@@ -26,124 +43,114 @@
 | 暂停/恢复（顺手松开所有鼠标键） | Back |
 | 退出（按住 0.8 秒） | Start |
 
-按住 A 不放就是拖拽；按住 B 同理。`config.json` 的 `bindings` 里可以换成任意键名。
+按住 A 不放就是拖拽；按住 B 同理。以上全都能在界面上改，也能直接编辑 `config.json`。
 
-## 命令行参数
+## 漂移怎么处理
+
+摇杆用久了会自己往一个方向偏，这是硬件老化，不是软件 bug。三层处理：
+
+1. **死区**（`deadzone` / `scrollDeadzone`）：偏移量小于死区就当没动。默认 18% / 30%。
+2. **自动测漂移**：界面上一键采样 2 秒，取这段时间里摇杆读数的最大偏移，按 `漂移 × 1.5 + 2%` 算新死区（滚轮 `× 1.5 + 5%`），并卡在 5%~50% 之间——上限是为了别把手柄调成「怎么推都不动」。
+3. **实时读数**：状态栏一直显示当前输入值，死区不够就看得见。
+
+真机漂到 20% 以上，靠死区已经不太行了，那是摇杆电位器该换了。
+
+## 命令行
+
+界面是默认入口；下面这些参数给脚本或排查用（输出走父控制台，重定向也能抓到）。
 
 | 参数 | 说明 |
 | --- | --- |
-| （无） | 开始工作 |
+| （无）/ `--ui` | 打开图形界面 |
 | `--list` | 列出后端和当前连接的手柄 |
-| `--monitor` | 监视模式：实时打印摇杆数值和按键，排查映射用 |
-| `--selftest` | 自检：结构体、光标注入、死区、滚轮、按键路由、配置读写 |
+| `--monitor` | 监视模式：实时打印摇杆数值、按键、XInput 数据包序号 `pkt` |
+| `--selftest` | 自检：结构体、光标注入、死区、滚轮、按键路由、改键捕获、漂移校准、配置读写 |
 | `--write-config` | 只生成/覆盖默认配置文件然后退出 |
 | `--config <路径>` | 指定配置文件（默认 exe 同目录 `config.json`） |
 | `--backend auto\|xinput\|winmm` | 固定后端；`auto` 先 XInput，找不到再 WinMM |
 | `--device <n>` | 指定 XInput 槽位 / WinMM 设备号，`-1` 自动 |
-| `--sensitivity <x>` | 起始灵敏度倍率 |
-| `--speed <n>` | 满杆速度，像素/秒 |
-| `--poll-hz <n>` | 轮询频率，默认 200 |
+| `--sensitivity <x>` / `--speed <n>` / `--poll-hz <n>` | 起始灵敏度 / 满杆速度 / 轮询频率 |
 | `--seconds <n>` | 跑 N 秒自动退出（验收用） |
-| `--dry-run` | 真机跑但不动鼠标，只打日志 |
+| `--dry-run` | 真机跑但不动鼠标，只看日志 |
 | `-h`, `--help` | 帮助 |
 
 ## 配置文件
 
+界面上的改动会写回 `config.json`；手改这个文件也行，重启界面生效。
+
 ```json
 {
-  "backend": "auto",          // auto | xinput | winmm
-  "deviceIndex": -1,          // -1 自动；否则指定槽位/设备号
-  "pollHz": 200,              // 轮询频率，越高越跟手也越费 CPU
+  "backend": "auto",
+  "deviceIndex": -1,
+  "pollHz": 200,
 
-  "deadzone": 0.18,           // 左摇杆死区，0~1，越大越不容易被漂移带跑
-  "curve": 1.8,               // 响应曲线指数：1 = 线性，越大越"轻推慢、推满快"
+  "deadzone": 0.18,           // 左摇杆死区 0~0.95
+  "curve": 1.8,               // 响应曲线：1 = 线性，越大越"轻推慢、推满快"
   "maxSpeed": 1600,           // 满杆速度（像素/秒）
-  "sensitivity": 1.0,         // 起始灵敏度倍率（运行时用 LB/RB 临时调）
+  "sensitivity": 1.0,         // 起始灵敏度（运行时 LB/RB 可临时调）
   "sensitivityStep": 0.25,
   "sensitivityMin": 0.25,
   "sensitivityMax": 4.0,
   "invertMoveX": false,
   "invertMoveY": false,
 
-  "scrollDeadzone": 0.3,      // 右摇杆死区
+  "scrollDeadzone": 0.3,
   "scrollRate": 5.0,          // 满杆滚轮格数/秒
   "invertScrollX": false,
   "invertScrollY": false,
 
-  "doubleClickMs": 40,        // 双击两次点击的间隔
+  "doubleClickMs": 40,
   "exitHoldMs": 800,          // Start 按住多久退出，0 = 一按就退
 
-  "winmmFlipY": true,         // WinMM 轴向下为正，翻成"上为正"
-  "winmmAxes": {              // WinMM 后端拿哪根轴当什么
-    "moveX": "X", "moveY": "Y", "scrollX": "Z", "scrollY": "R"
-  },
+  "winmmFlipY": true,
+  "winmmAxes": { "moveX": "X", "moveY": "Y", "scrollX": "Z", "scrollY": "R" },
 
   "bindings": {
-    "leftClick": "A",
-    "rightClick": "B",
-    "doubleClick": "X",
-    "middleClick": "Y",
-    "sensitivityDown": "LB",
-    "sensitivityUp": "RB",
-    "pause": "Back",
-    "exit": "Start"
+    "leftClick": "A", "rightClick": "B", "doubleClick": "X", "middleClick": "Y",
+    "sensitivityDown": "LB", "sensitivityUp": "RB", "pause": "Back", "exit": "Start"
   }
 }
 ```
 
-配置里写错类型不会崩，会在启动时给一行「[提示]」并回退默认值；写了不认识的键也会提示，方便抓拼写错误。
+写错类型不会崩：启动时给一行提示并回退默认值，不认识的键也会提示，方便抓拼写错误。
 
 ### 键名
 
-- XInput：`A` `B` `X` `Y` `LB` `RB` `LSB` `RSB` `BACK`（别名 VIEW/SELECT）`START`（别名 MENU）`DPADUP` `DPADDOWN` `DPADLEFT` `DPADRIGHT` `LT` `RT`（扳机超过阈值算按下）
-- WinMM：`B1`…`B32`（对应第 1~32 个按钮），`POVUP` `POVDOWN` `POVLEFT` `POVRIGHT`
-- 大小写、下划线、横线、空格都不敏感：`left_shoulder` = `LEFTSHOULDER` = `LB`
-
-绑定点（`bindings` 的 8 个值）都能换成上面任意键名；填 `""` 或 `"none"` 表示禁用该功能。
+- XInput：`A` `B` `X` `Y` `LB` `RB` `LSB` `RSB` `BACK`（别名 VIEW/SELECT）`START`（别名 MENU）`DPADUP` `DPADDOWN` `DPADLEFT` `DPADRIGHT` `LT` `RT`
+- WinMM：`B1`…`B32`，`POVUP` `POVDOWN` `POVLEFT` `POVRIGHT`
+- 大小写、下划线、横线、空格都不敏感；填 `""` 表示禁用
 
 ## 换别的手柄
 
-两条后端：
-
-- **XInput**：Xbox 360 / One / Series，以及任何以 XInput 模式出现的手柄（8BitDo 的 X 模式、DS4Windows 映射后的 DS4 等）。左摇杆、右摇杆、扳机、16 个按钮都在。
-- **WinMM**（`winmm.dll` 的 joystick 兼容层）：DirectInput 类手柄，比如 PS4/PS5 原生模式、Switch Pro、杂牌 USB 手柄。Windows 会给它注册成 joystick 设备，WinMM 负责解析 HID 描述符，所以不用自己啃原始报文。
+- **XInput**：Xbox 360 / One / Series，以及任何以 XInput 模式出现的手柄（8BitDo 的 X 模式、DS4Windows 映射后的 DS4 等）。
+- **WinMM**（`winmm.dll` 的 joystick 兼容层）：DirectInput 类手柄，PS4/PS5 原生模式、Switch Pro、杂牌 USB 手柄。HID 描述符交给 Windows 解析。
 
 `backend: "auto"` 时先试 XInput，没有就试 WinMM；运行中掉线会自动重连换后端。
 
-新接一个手柄先跑：
-
-```
-GamepadMouse.exe --monitor --seconds 30
-```
-
-然后动左摇杆、右摇杆、按每个键，看打印出来的名字。`pkt` 是 XInput 的数据包序号：**它不动就说明手柄状态根本没在刷新**（没连上、休眠、或者碰上的是一台合成/虚拟手柄），这时候再看轴也没意义。
-
-有的机器上会有一个 `XBOX Synthetic Gamepad Bus`（设备实例形如 `SWD\SYNTHETICGAMEPADENUM\SYNTHETICGAMEPAD0`）：它让 XInput 报"已连接"，但读数永远不变。真手柄如果落在别的槽位，用 `--device <n>` 或 `deviceIndex` 指过去。启动时如果有多个槽位在线，工具会直接把槽位号列出来提醒你。
-
-WinMM 手柄如果发现动左摇杆时是别的轴在变（不同型号轴序不一样），改 `winmmAxes` 里的 `moveX`/`moveY`/`scrollX`/`scrollY` 去对：
+新接一个手柄先跑 `GamepadMouse.exe --monitor --seconds 30`，动一动看名字。`pkt` 是 XInput 数据包序号，**它不动说明手柄状态没刷新**（休眠，或者碰上的是合成/虚拟手柄）。WinMM 手柄轴序对不上就改 `winmmAxes`：
 
 | 轴名 | `JOYINFOEX` 字段 |
 | --- | --- |
 | `X` / `Y` | `dwXpos` / `dwYpos` |
 | `Z` / `R` / `U` / `V` | `dwZpos` / `dwRpos` / `dwUpos` / `dwVpos` |
 
-方向反了就翻 `invertMoveY` / `invertScrollY` / `winmmFlipY`。
+方向反了翻 `invertMoveX/Y`、`invertScrollX/Y`、`winmmFlipY`。
 
 ## 手感怎么调
 
-- **太飘 / 有漂移** → 调大 `deadzone`（0.2~0.25）。
-- **慢速时太糙** → 调大 `curve`（2.0~2.5），轻推更细。
-- **整体太慢 / 太快** → 调 `maxSpeed`，或运行时用 LB/RB 临时加减灵敏度。
-- **滚轮太猛** → 调小 `scrollRate`（3 左右）。
+- **太飘 / 有漂移** → 摇杆死区加大，或直接点「自动测漂移」。
+- **慢速时太糙** → 曲线加大（2.0~2.5），轻推更细。
+- **整体太慢 / 太快** → 光标速度滑块，或运行时 LB/RB 临时加减。
+- **滚轮太猛** → 滚轮速度调小（3 左右）。
 
 ## 已知限制
 
-- 有些游戏用原始输入（Raw Input）读鼠标状态，这类游戏里模拟鼠标可能不生效；本工具是给桌面操作用的。
+- 有些游戏用原始输入（Raw Input）读鼠标，这类游戏里模拟鼠标可能不生效；本工具是给桌面操作用的。
 - 以管理员身份运行的窗口（UAC 提权）收不到普通权限进程的模拟输入，需要把本工具也用管理员身份跑。
-- 别用 `taskkill /F` 干掉它：正按着鼠标键时强杀，那个键会卡在按下状态（正常用 `Start` / `Ctrl+C` 退出会先松键）。真卡住了就重新跑起来按一下再正常退出，或按一次物理鼠标键。
-- WinMM 后端只有 6 根轴、32 个按钮，看不到扳机压力值；手柄的陀螺仪、触摸板之类一律不支持。
-- 合成/虚拟手柄（`SYNTHETICGAMEPAD`）会占 XInput 槽位并一直报"已连接"，用 `--monitor` 看 `pkt` 是否变化来分辨，必要时 `--device` 指定槽位。
-- 光标用 `SetCursorPos` 绝对定位（不吃系统指针加速，移动量可预期）；按键和滚轮走 `SendInput`。
+- 别用 `taskkill /F` 强杀：正按着鼠标键时强杀，那个键会卡在按下状态（正常退出会先松键）。
+- WinMM 后端只有 6 根轴、32 个按钮，看不到扳机压力值；陀螺仪、触摸板不支持。
+- 合成/虚拟手柄（`SYNTHETICGAMEPAD`）会占 XInput 槽位并一直报「已连接」，用 `--monitor` 看 `pkt` 分辨，必要时 `--device` 指定槽位。
+- 光标用 `SetCursorPos` 绝对定位（不吃系统指针加速）；按键和滚轮走 `SendInput`。
 
 ## 自检
 
@@ -151,23 +158,28 @@ WinMM 手柄如果发现动左摇杆时是别的轴在变（不同型号轴序�
 GamepadMouse.exe --selftest
 ```
 
-覆盖结构体尺寸、真实光标注入（做完会还原光标位置）、死区、滚轮、按键路由、配置读写。手柄插没插都能跑。
+覆盖结构体尺寸、真实光标注入（做完还原光标位置）、死区、滚轮、按键路由、改键捕获、漂移校准采样与建议值、配置读写。手柄插没插都能跑。
 
 ## 目录
 
 ```
 gamepad-mouse/
-  src/            C# 源码（Api/Json/Config/Pads/Mouse/Pointer/ButtonRouter/SelfTest/Program）
-  build.ps1       编译脚本（调 .NET Framework 自带 csc）
-  build.cmd       双击版构建（绕过执行策略）
-  dist/           GamepadMouse.exe + 运行生成的 config.json
+  src/            C# 源码
+    Api.cs         Win32 P/Invoke（XInput / WinMM / SendInput / 控制台）
+    Config.cs      配置模型与 JSON 读写
+    Json.cs        极简 JSON 解析
+    Pads.cs        后端：XInput、WinMM、自动切换
+    Mouse.cs       光标与按键注入
+    Pointer.cs     摇杆 -> 光标/滚轮的数学（死区、曲线、累积）
+    ButtonRouter.cs 绑定、边沿、灵敏度、暂停/退出
+    Engine.cs      轮询线程 + 可离线喂数据的 Tick + 改键/校准
+    MainForm.cs    WinForms 界面
+    SelfTest.cs    自检
+    Program.cs     入口、命令行、控制台模式
+  build.ps1       编译脚本（.NET Framework 自带 csc，GUI 子系统）
+  build.cmd       双击版构建
+  dist/           GamepadMouse.exe + config.json
   config.example.json
 ```
 
-重新编译：双击 `build.cmd`，或
-
-```
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
-
-需要 .NET Framework 4（Win10/11 自带）。不想用了直接删目录即可，不写注册表、不装服务。
+重新编译：双击 `build.cmd`，或 `powershell -ExecutionPolicy Bypass -File build.ps1`。需要 .NET Framework 4（Win10/11 自带）。不想用了直接删目录，不写注册表、不装服务。
