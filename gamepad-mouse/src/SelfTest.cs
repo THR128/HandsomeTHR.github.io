@@ -44,6 +44,9 @@ namespace GamepadMouse
             Section("按键路由（试运行，不真的点）");
             CheckButtons(cfg);
 
+            Section("界面引擎 / 学习绑定 / 漂移校准");
+            CheckEngine(cfg);
+
             Section("配置读写");
             CheckConfigRoundTrip(cfg, configPath);
 
@@ -237,6 +240,88 @@ namespace GamepadMouse
             router.Update(st, now.AddMilliseconds(480 + Math.Max(cfg.ExitHoldMs, 0) + 50));
             Check("按住退出键才会退出", !earlyExit && router.ExitRequested,
                 "按住阈值 " + cfg.ExitHoldMs + " ms");
+        }
+
+        private static void CheckEngine(Config cfg)
+        {
+            Config c = new Config();
+            c.Bindings.LeftClick = "A";
+            c.Bindings.DoubleClick = "X";
+            Engine engine = new Engine(c);
+            engine.SetDryRun(true);
+
+            PadState st = new PadState();
+            st.Connected = true;
+            st.Backend = "selftest";
+            st.DeviceName = "假手柄";
+
+            st.Add("A");
+            engine.Tick(st, true, 0.01);
+            Check("引擎：按下 A 使左键按住", engine.LeftHeld, "LeftHeld = " + engine.LeftHeld);
+
+            st.Clear();
+            engine.Tick(st, true, 0.01);
+            Check("引擎：松开 A 释放左键", !engine.LeftHeld, "LeftHeld = " + engine.LeftHeld);
+
+            st.Add("A");
+            engine.Tick(st, true, 0.01);
+            engine.Tick(st, false, 0.01);
+            Check("引擎：手柄掉线会松开鼠标键", !engine.LeftHeld, "掉线后 LeftHeld = " + engine.LeftHeld);
+
+            engine.ApplyBindingChange();
+            engine.BeginLearn("middleClick");
+            st.Clear();
+            st.Add("X");
+            engine.Tick(st, true, 0.01);
+            string captured = engine.TakeLearnResult();
+            Check("学习绑定：抓到新按下的键", captured == "X", "captured = " + (captured == null ? "null" : captured));
+
+            st.Clear();
+            engine.Tick(st, true, 0.01);
+            engine.BeginLearn("doubleClick");
+            st.Add("A");
+            engine.Tick(st, true, 0.01);
+            string captured2 = engine.TakeLearnResult();
+            Check("学习期间不误触鼠标", captured2 == "A" && !engine.LeftHeld,
+                "captured = " + (captured2 == null ? "null" : captured2) + "，LeftHeld = " + engine.LeftHeld);
+            engine.CancelLearn();
+
+            double before = engine.Sensitivity;
+            st.Clear();
+            st.Add("RB");
+            engine.Tick(st, true, 0.01);
+            Check("引擎：RB 提高灵敏度", engine.Sensitivity > before,
+                before.ToString("0.00", CultureInfo.InvariantCulture) + " -> " + engine.Sensitivity.ToString("0.00", CultureInfo.InvariantCulture));
+            engine.SetSensitivity(before);
+
+            // 漂移校准：喂一个固定漂移，采样后应等于其中最大分量
+            Engine cal = new Engine(new Config());
+            cal.SetDryRun(true);
+            PadState drift = new PadState();
+            drift.Connected = true;
+            drift.MoveX = 0.06f;
+            drift.MoveY = 0.14f;
+            drift.ScrollX = 0.11f;
+            drift.ScrollY = 0.03f;
+            cal.BeginCalibrate(300);
+            cal.Tick(drift, true, 0.01);
+            Thread.Sleep(340);
+            cal.Tick(drift, true, 0.01);
+            double dm, ds;
+            bool got = cal.TakeCalibration(out dm, out ds);
+            Check("漂移校准：采到移动漂移最大值", got && Math.Abs(dm - 0.14) < 0.001,
+                "移动 " + dm.ToString("0.000", CultureInfo.InvariantCulture));
+            Check("漂移校准：采到滚轮漂移最大值", got && Math.Abs(ds - 0.11) < 0.001,
+                "滚轮 " + ds.ToString("0.000", CultureInfo.InvariantCulture));
+
+            double m1, s1, m2, s2, m3, s3;
+            Engine.SuggestDeadzones(0.14, 0.11, out m1, out s1);
+            Check("死区建议值：漂移 0.14 -> 移动死区 23%", Math.Abs(m1 - 0.23) < 0.001,
+                Math.Round(m1 * 100) + "% / 滚轮 " + Math.Round(s1 * 100) + "%");
+            Engine.SuggestDeadzones(0.0, 0.0, out m2, out s2);
+            Check("死区建议值：无漂移时有下限 5%", Math.Abs(m2 - 0.05) < 0.001, Math.Round(m2 * 100) + "%");
+            Engine.SuggestDeadzones(0.9, 0.9, out m3, out s3);
+            Check("死区建议值：漂移极大时封顶 50%", Math.Abs(m3 - 0.50) < 0.001, Math.Round(m3 * 100) + "%");
         }
 
         private static void CheckConfigRoundTrip(Config cfg, string configPath)
