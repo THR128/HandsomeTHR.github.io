@@ -15,8 +15,9 @@
 ## 界面长什么样
 
 ```
-┌ 手柄当鼠标 v1.1.1 ────────────────● 运行中 ┐
+┌ 手柄当鼠标 v1.2.0 ────────────────● 运行中 ┐
 │ 状态：手柄 / 后端 / 实时输入 / 死区        │
+│       游戏模式开关 + 判定状态               │
 │ 按键映射：8 行，每行 [当前键] [改] [清空]   │
 │ 手感：速度·滚轮·摇杆死区·滚轮死区·曲线      │
 │      + 反转四开关 + [自动测漂移]            │
@@ -28,6 +29,39 @@
 - **自动测漂移**：点一下，界面提示「2 秒内别碰摇杆」，采样完自动按你的漂移量算死区并保存——见下面「漂移」。
 - **状态栏**里「输入 0.08, -0.02 · 死区 18%」是实时读数，一眼看出漂移有没有被吃掉。
 - 关闭窗口默认缩到托盘；托盘图标右键有「显示窗口 / 暂停·继续 / 退出」。
+
+## 游戏模式
+
+打游戏时手柄该老实点，别乱抢鼠标。开着游戏模式（默认开），工具会：
+
+1. **自动探测**：前台是独占全屏（`SHQueryUserNotificationState` = 正在跑 D3D 全屏）→ 让路；
+2. **无边框全屏**：前台窗口铺满整块显示器且没有标题栏 → 让路；
+3. **游戏进程列表**：`gameMode.gameProcesses` 里点名的一律当游戏（哪怕窗口化）；
+4. **忽略列表**：`gameMode.ignoreProcesses` 里点名的永远不当游戏（优先级最高）。
+
+处于游戏模式时：松开所有鼠标键、光标完全不接管、状态点变黄、状态行显示「游戏中，手柄让路」。退出游戏自动恢复。
+
+想确认现在判定成什么，跑：
+
+```
+GamepadMouse.exe --gamecheck
+```
+
+它会打印 `SHQueryUserNotificationState` 的值、前台进程名、是否全屏窗口、命中了哪条规则。误判了就这么处理：
+
+- 看视频全屏被当成游戏 → 把 `chrome.exe` / `msedge.exe` / `firefox.exe` 加进 `ignoreProcesses`；
+- 某个窗口化游戏没被识别 → 把它的 exe 名加进 `gameProcesses`（大小写不敏感）。
+
+```json
+"gameMode": {
+  "enabled": true,
+  "suppressDuringGame": true,        // false = 只提示不接管，游戏里也能用手柄当鼠标
+  "detectD3DFullscreen": true,
+  "detectBorderlessFullscreen": true,
+  "gameProcesses": ["tslgame.exe"],
+  "ignoreProcesses": ["explorer.exe", "GamepadMouse.exe", "chrome.exe"]
+}
+```
 
 ## 默认映射
 
@@ -64,6 +98,7 @@
 | （无）/ `--ui` | 打开图形界面 |
 | `--list` | 列出后端和当前连接的手柄 |
 | `--monitor` | 监视模式：实时打印摇杆数值、按键、XInput 数据包序号 `pkt` |
+| `--gamecheck` | 打印游戏模式的判定结果和依据（排查误判用） |
 | `--selftest` | 自检：结构体、光标注入、死区、滚轮、按键路由、改键捕获、漂移校准、配置读写 |
 | `--write-config` | 只生成/覆盖默认配置文件然后退出 |
 | `--config <路径>` | 指定配置文件（默认 exe 同目录 `config.json`） |
@@ -108,6 +143,15 @@
   "bindings": {
     "leftClick": "A", "rightClick": "B", "doubleClick": "X", "middleClick": "Y",
     "sensitivityDown": "LB", "sensitivityUp": "RB", "pause": "Back", "exit": "Start"
+  },
+
+  "gameMode": {
+    "enabled": true,
+    "suppressDuringGame": true,
+    "detectD3DFullscreen": true,
+    "detectBorderlessFullscreen": true,
+    "gameProcesses": [],
+    "ignoreProcesses": ["explorer.exe", "GamepadMouse.exe"]
   }
 }
 ```
