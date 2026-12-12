@@ -21,15 +21,22 @@ $srcDir = Join-Path $root 'src'
 $sources = @(Get-ChildItem -Path $srcDir -Filter *.cs | Sort-Object Name | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw "No .cs files under $srcDir" }
 
+$ico = Join-Path $root 'icon.ico'
+if (-not (Test-Path $ico)) { throw "icon.ico not found: $ico (run tools/make_icon.py)" }
+
 $out = Join-Path $OutDir 'GamepadMouse.exe'
 if (Test-Path $out) { Remove-Item $out -Force }
 
 $cscArgs = @(
     '/nologo'
-    '/target:exe'
+    '/target:winexe'
     '/platform:anycpu'
     '/langversion:5'
     '/codepage:65001'
+    '/r:System.Windows.Forms.dll'
+    '/r:System.Drawing.dll'
+    '/win32icon:' + $ico
+    '/resource:' + $ico + ',GamepadMouse.icon.ico'
     '/out:' + $out
 )
 if ($DebugBuild) { $cscArgs += '/debug+' } else { $cscArgs += '/optimize+' }
