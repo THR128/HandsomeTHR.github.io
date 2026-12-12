@@ -22,6 +22,7 @@ namespace GamepadMouse
         private readonly Pointer pointer;
         private readonly ButtonRouter router;
         private readonly PadManager pads;
+        private readonly GameDetector gameMode;
         private readonly PadState state = new PadState();
         private readonly HashSet<string> prevButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
@@ -29,6 +30,7 @@ namespace GamepadMouse
         private Thread thread;
         private volatile bool running;
         private bool wasConnected;
+        private bool prevGameSuppress;
 
         // ---- 供界面 / 控制台读的快照 ----
         public volatile bool Connected;
@@ -37,6 +39,15 @@ namespace GamepadMouse
         public volatile string LearnTarget;
         public volatile string LearnedControl;
         public volatile string Hint = "";
+
+        // 游戏模式
+        public volatile bool GameModeActive;
+        public volatile string GameModeReason = "";
+        public volatile string ForegroundProcess = "";
+        public volatile bool ForegroundFullscreen;
+
+        /// <summary>调试/自检用：强制当作"正在游戏"，跳过真实探测。</summary>
+        public bool ForceGameMode;
 
         // 实时摇杆读数（界面用来显示漂移情况）
         public volatile float LiveMoveX;
@@ -63,6 +74,7 @@ namespace GamepadMouse
             pointer = new Pointer(cfg, mouse);
             router = new ButtonRouter(cfg, mouse);
             pads = new PadManager(cfg);
+            gameMode = new GameDetector(cfg);
 
             mouse.DryRun = DryRun;
         }
@@ -159,6 +171,10 @@ namespace GamepadMouse
             LiveScrollX = st.ScrollX;
             LiveScrollY = st.ScrollY;
 
+            gameMode.Update(DateTime.UtcNow);
+            ForegroundProcess = gameMode.ForegroundProcess;
+            ForegroundFullscreen = gameMode.FullscreenWindow;
+
             // 漂移校准：只采样，不动鼠标
             if (calibrating)
             {
@@ -196,6 +212,24 @@ namespace GamepadMouse
                     RememberButtons(st);
                     return;
                 }
+                mouse.ReleaseAll();
+                RememberButtons(st);
+                return;
+            }
+
+            // 游戏模式：前台是游戏就整段让开，不抢光标也不点鼠标
+            bool gameSuppress = (ForceGameMode || gameMode.Active) && cfg.GameMode.SuppressDuringGame;
+            if (gameSuppress != prevGameSuppress)
+            {
+                prevGameSuppress = gameSuppress;
+                if (gameSuppress) Raise("进入游戏模式，手柄让路：" + (gameMode.Reason ?? ""));
+                else if (cfg.GameMode.Enabled && gameMode.Active) Raise("游戏结束，恢复接管");
+                else Raise("游戏模式待命");
+            }
+            GameModeActive = gameSuppress;
+            GameModeReason = gameMode.Active ? (gameMode.Reason ?? "") : "";
+            if (gameSuppress)
+            {
                 mouse.ReleaseAll();
                 RememberButtons(st);
                 return;
