@@ -20,6 +20,7 @@ namespace GamepadMouse
         public bool DryRun;
         public bool Ui;
         public bool GameCheck;
+        public bool StartMinimized;
         public string Backend;
         public int DeviceIndex = int.MinValue;
         public int PollHz = int.MinValue;
@@ -70,6 +71,10 @@ namespace GamepadMouse
                         break;
                     case "--gamecheck":
                         o.GameCheck = true;
+                        break;
+                    case "--start-minimized":
+                    case "--minimized":
+                        o.StartMinimized = true;
                         break;
                     case "--config":
                         {
@@ -275,7 +280,7 @@ namespace GamepadMouse
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
-                using (MainForm form = new MainForm(cfg, configPath))
+                using (MainForm form = new MainForm(cfg, configPath, opt.StartMinimized))
                 {
                     Application.Run(form);
                 }
