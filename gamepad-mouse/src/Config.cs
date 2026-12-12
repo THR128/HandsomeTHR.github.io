@@ -26,6 +26,16 @@ namespace GamepadMouse
         public string ScrollY = "R";
     }
 
+    internal sealed class GameModeSettings
+    {
+        public bool Enabled = true;
+        public bool SuppressDuringGame = true;
+        public bool DetectD3DFullscreen = true;
+        public bool DetectBorderlessFullscreen = true;
+        public string[] GameProcesses = new string[0];
+        public string[] IgnoreProcesses = new string[] { "explorer.exe", "GamepadMouse.exe" };
+    }
+
     internal sealed class Config
     {
         public string Backend = "auto";        // auto | xinput | winmm
@@ -54,6 +64,7 @@ namespace GamepadMouse
         public bool WinmmFlipY = true;         // WinMM 轴向下为正，翻成"上为正"
         public WinmmAxes Axes = new WinmmAxes();
         public Bindings Bindings = new Bindings();
+        public GameModeSettings GameMode = new GameModeSettings();
 
         public readonly List<string> Warnings = new List<string>();
 
@@ -63,7 +74,13 @@ namespace GamepadMouse
             "sensitivity", "sensitivityStep", "sensitivityMin", "sensitivityMax",
             "invertMoveX", "invertMoveY", "scrollDeadzone", "scrollRate",
             "invertScrollX", "invertScrollY", "doubleClickMs", "exitHoldMs",
-            "winmmFlipY", "winmmAxes", "bindings"
+            "winmmFlipY", "winmmAxes", "bindings", "gameMode"
+        };
+
+        private static readonly HashSet<string> KnownGameModeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "enabled", "suppressDuringGame", "detectD3DFullscreen",
+            "detectBorderlessFullscreen", "gameProcesses", "ignoreProcesses"
         };
 
         private static readonly HashSet<string> KnownAxisKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -166,6 +183,20 @@ namespace GamepadMouse
                 c.Bindings.Exit = ReadString(binding, "exit", c.Bindings.Exit, c.Warnings);
             }
 
+            Dictionary<string, object> gm = GetObject(d, "gameMode", c.Warnings);
+            if (gm != null)
+            {
+                foreach (string key in gm.Keys)
+                    if (!KnownGameModeKeys.Contains(key)) c.Warnings.Add("未知的 gameMode 项，已忽略：" + key);
+                c.GameMode.Enabled = ReadBool(gm, "enabled", c.GameMode.Enabled, c.Warnings);
+                c.GameMode.SuppressDuringGame = ReadBool(gm, "suppressDuringGame", c.GameMode.SuppressDuringGame, c.Warnings);
+                c.GameMode.DetectD3DFullscreen = ReadBool(gm, "detectD3DFullscreen", c.GameMode.DetectD3DFullscreen, c.Warnings);
+                c.GameMode.DetectBorderlessFullscreen = ReadBool(gm, "detectBorderlessFullscreen",
+                    c.GameMode.DetectBorderlessFullscreen, c.Warnings);
+                c.GameMode.GameProcesses = ReadStringArray(gm, "gameProcesses", c.GameMode.GameProcesses, c.Warnings);
+                c.GameMode.IgnoreProcesses = ReadStringArray(gm, "ignoreProcesses", c.GameMode.IgnoreProcesses, c.Warnings);
+            }
+
             c.Sanitize();
             return c;
         }
@@ -248,8 +279,42 @@ namespace GamepadMouse
             sb.Append("    \"sensitivityUp\": \"").Append(Bindings.SensitivityUp).Append("\",\n");
             sb.Append("    \"pause\": \"").Append(Bindings.Pause).Append("\",\n");
             sb.Append("    \"exit\": \"").Append(Bindings.Exit).Append("\"\n");
+            sb.Append("  },\n");
+            sb.Append("  \"gameMode\": {\n");
+            sb.Append("    \"enabled\": ").Append(B(GameMode.Enabled)).Append(",\n");
+            sb.Append("    \"suppressDuringGame\": ").Append(B(GameMode.SuppressDuringGame)).Append(",\n");
+            sb.Append("    \"detectD3DFullscreen\": ").Append(B(GameMode.DetectD3DFullscreen)).Append(",\n");
+            sb.Append("    \"detectBorderlessFullscreen\": ").Append(B(GameMode.DetectBorderlessFullscreen)).Append(",\n");
+            sb.Append("    \"gameProcesses\": ").Append(JsonArray(GameMode.GameProcesses)).Append(",\n");
+            sb.Append("    \"ignoreProcesses\": ").Append(JsonArray(GameMode.IgnoreProcesses)).Append("\n");
             sb.Append("  }\n");
             sb.Append("}\n");
+            return sb.ToString();
+        }
+
+        private static string JsonArray(string[] items)
+        {
+            if (items == null || items.Length == 0) return "[]";
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('"').Append(Escape(items[i])).Append('"');
+            }
+            sb.Append(']');
+            return sb.ToString();
+        }
+
+        private static string Escape(string s)
+        {
+            if (s == null) return "";
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"' || c == '\\') sb.Append('\\');
+                sb.Append(c);
+            }
             return sb.ToString();
         }
 
@@ -266,6 +331,25 @@ namespace GamepadMouse
             if (Math.Abs(v - Math.Round(v)) < 0.0000001)
                 return ((long)Math.Round(v)).ToString(CultureInfo.InvariantCulture);
             return v.ToString("0.####", CultureInfo.InvariantCulture);
+        }
+
+        private static string[] ReadStringArray(Dictionary<string, object> d, string key, string[] def, List<string> warn)
+        {
+            object v;
+            if (!d.TryGetValue(key, out v) || v == null) return def;
+            System.Collections.Generic.List<object> list = v as System.Collections.Generic.List<object>;
+            if (list == null)
+            {
+                warn.Add("配置项 " + key + " 应为字符串数组，已保留默认值");
+                return def;
+            }
+            System.Collections.Generic.List<string> outp = new System.Collections.Generic.List<string>();
+            foreach (object o in list)
+            {
+                string s = o as string;
+                if (s != null && s.Trim().Length > 0) outp.Add(s.Trim());
+            }
+            return outp.ToArray();
         }
 
         private static Dictionary<string, object> GetObject(Dictionary<string, object> d, string key, List<string> warn)
@@ -318,8 +402,7 @@ namespace GamepadMouse
             return def;
         }
 
-        private static bool ReadBool(Dictionary<string, object> d, string key, bool def, List<string> warn)
-        {
+        private static bool ReadBool(Dictionary<string, object> d, string key, bool def, List<string> warn)        {
             object v;
             if (!d.TryGetValue(key, out v) || v == null) return def;
             if (v is bool) return (bool)v;
