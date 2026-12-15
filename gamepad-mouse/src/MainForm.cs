@@ -13,7 +13,7 @@ namespace GamepadMouse
         private static readonly Color Accent = Color.FromArgb(7, 193, 96);
         private static readonly Color Muted = Color.FromArgb(110, 120, 130);
         private static readonly Color PageBg = Color.FromArgb(246, 248, 249);
-        private const string Version = "1.2.1";
+        private const string Version = "1.3.0";
         private const string ReadmeUrl = "https://github.com/THR128/HandsomeTHR.github.io/tree/main/gamepad-mouse";
 
         private static readonly string[,] Actions =
@@ -276,7 +276,7 @@ namespace GamepadMouse
             // --- 底部 ---
             startPauseButton = new Button();
             startPauseButton.Text = "暂停";
-            startPauseButton.SetBounds(20, 736, 150, 38);
+            startPauseButton.SetBounds(20, 736, 140, 38);
             startPauseButton.FlatStyle = FlatStyle.Flat;
             startPauseButton.FlatAppearance.BorderSize = 0;
             startPauseButton.BackColor = Accent;
@@ -287,24 +287,30 @@ namespace GamepadMouse
 
             Button save = new Button();
             save.Text = "保存配置";
-            save.SetBounds(186, 740, 104, 30);
+            save.SetBounds(168, 740, 96, 30);
             save.Click += delegate { SaveConfig(false); };
             Controls.Add(save);
 
             Button reset = new Button();
             reset.Text = "恢复默认";
-            reset.SetBounds(298, 740, 104, 30);
+            reset.SetBounds(272, 740, 96, 30);
             reset.Click += delegate { ResetToDefaults(); };
             Controls.Add(reset);
 
             Button openCfg = new Button();            openCfg.Text = "打开配置";
-            openCfg.SetBounds(410, 740, 104, 30);
+            openCfg.SetBounds(376, 740, 96, 30);
             openCfg.Click += delegate { OpenConfigFile(); };
             Controls.Add(openCfg);
 
+            Button remoteBtn = new Button();
+            remoteBtn.Text = "远程…";
+            remoteBtn.SetBounds(480, 740, 84, 30);
+            remoteBtn.Click += delegate { OnRemoteClick(); };
+            Controls.Add(remoteBtn);
+
             trayCheck = new CheckBox();
-            trayCheck.Text = "关闭窗口时缩到托盘";
-            trayCheck.SetBounds(524, 744, 126, 24);
+            trayCheck.Text = "关窗缩托盘";
+            trayCheck.SetBounds(570, 744, 86, 24);
             trayCheck.Checked = true;
             Controls.Add(trayCheck);
 
@@ -688,6 +694,22 @@ namespace GamepadMouse
 
         // ---------------- 定时刷新 ----------------
 
+        private void OnRemoteClick()
+        {
+            using (RemoteDialog dlg = new RemoteDialog(cfg, engine))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    SaveConfig(true);
+                    hintLabel.Text = cfg.RemoteMode == "off"
+                        ? (cfg.AutoRdpRelay ? "远程模式：自动中继" : "远程模式：已关闭")
+                        : (cfg.RemoteMode == "send"
+                            ? "远程发送到 " + cfg.RemoteHost + ":" + cfg.RemotePort
+                            : "远程接收，端口 " + cfg.RemotePort);
+                }
+            }
+        }
+
         private void OnCalibrate()
         {
             if (!engine.Connected)
@@ -765,7 +787,9 @@ namespace GamepadMouse
             UpdateStartButton();
             statusDot.Invalidate();
 
-            if (!engine.Running) statusLabel.Text = "已暂停";
+            if (cfg.RemoteMode == "send") statusLabel.Text = "远程发送";
+            else if (cfg.RemoteMode == "recv") statusLabel.Text = engine.Connected ? "远程接收中" : "等待发送端";
+            else if (!engine.Running) statusLabel.Text = "已暂停";
             else if (!engine.Connected) statusLabel.Text = "等待手柄…";
             else if (engine.Paused) statusLabel.Text = "手柄暂停中";
             else statusLabel.Text = "运行中";
