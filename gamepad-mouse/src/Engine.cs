@@ -26,6 +26,14 @@ namespace GamepadMouse
         private readonly PadState state = new PadState();
         private readonly HashSet<string> prevButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new object();
+        private readonly object remoteGate = new object();
+
+        private volatile RemoteSender remoteSender;
+        private volatile RemoteReceiver remoteReceiver;
+        private volatile RemoteSender relaySender;
+        private volatile RemoteReceiver relayReceiver;
+        private volatile string remoteMode = "off";
+        public volatile string RemoteStatus = "关闭";
 
         private Thread thread;
         private volatile bool running;
@@ -92,6 +100,7 @@ namespace GamepadMouse
         public void Start()
         {
             if (running) return;
+            ApplyRemoteMode();
             running = true;
             thread = new Thread(Loop);
             thread.IsBackground = true;
@@ -111,6 +120,113 @@ namespace GamepadMouse
         public void Dispose()
         {
             Stop();
+            StopRemote();
+        }
+
+        // ---------------- 远程桥 ----------------
+
+        public string RemoteMode { get { return remoteMode; } }
+
+        /// <summary>按 cfg.RemoteMode 重建远程组件。界面改完模式/地址后调它。</summary>
+        public void ApplyRemoteMode()
+        {
+            string mode = (cfg.RemoteMode ?? "off").Trim().ToLowerInvariant();
+            if (mode != "send" && mode != "recv") mode = "off";
+
+            StopRemoteObjects();
+            mouse.ReleaseAll();
+            router.Reset();
+            prevButtons.Clear();
+            remoteMode = "off";
+
+            if (mode == "send")
+            {
+                if (string.IsNullOrEmpty(cfg.RemoteHost))
+                {
+                    RemoteStatus = "发送端没填远端地址";
+                    Raise("远程发送未启动：没填远端地址");
+                    return;
+                }
+                RemoteSender s = new RemoteSender(cfg.RemoteHost, cfg.RemotePort);
+                remoteSender = s;
+                s.Start();
+                remoteMode = "send";
+                RemoteStatus = s.Status;
+                Raise("远程模式：发送到 " + cfg.RemoteHost + ":" + cfg.RemotePort);
+                return;
+            }
+
+            if (mode == "recv")
+            {
+                RemoteReceiver r = new RemoteReceiver(cfg.RemotePort, false);
+                string err;
+                if (!r.Start(out err))
+                {
+                    RemoteStatus = err;
+                    Raise(err);
+                    return;
+                }
+                remoteReceiver = r;
+                remoteMode = "recv";
+                RemoteStatus = r.Status;
+                Raise("远程模式：监听 TCP " + cfg.RemotePort + "，等待发送端");
+                return;
+            }
+
+            if (!cfg.AutoRdpRelay)
+            {
+                RemoteStatus = "关闭";
+                return;
+            }
+
+            if (Native.GetSystemMetrics(Native.SM_REMOTESESSION) != 0)
+            {
+                // 远程桌面会话（Windows App / mstsc）：收本机控制台会话发来的状态，注入到本会话
+                RemoteReceiver r = new RemoteReceiver(cfg.RemotePort, true);
+                string err;
+                if (r.Start(out err))
+                {
+                    relayReceiver = r;
+                    RemoteStatus = "本机中继：等待控制台会话的手柄数据…";
+                    Raise("检测到远程桌面会话：自动接收本机手柄中继（127.0.0.1:" + cfg.RemotePort + "）");
+                }
+                else
+                {
+                    RemoteStatus = err;
+                    Raise(err + "；将直接读本机手柄");
+                }
+            }
+            else
+            {
+                // 控制台会话：正常本机使用，同时把状态流给 127.0.0.1 的远程会话实例
+                RemoteSender s = new RemoteSender("127.0.0.1", cfg.RemotePort);
+                relaySender = s;
+                s.Start();
+                RemoteStatus = "本机中继发送就绪（端口 " + cfg.RemotePort + "）";
+            }
+        }
+
+        public void StopRemote()
+        {
+            StopRemoteObjects();
+            remoteMode = "off";
+            RemoteStatus = "关闭";
+        }
+
+        private void StopRemoteObjects()
+        {
+            RemoteSender a = remoteSender;
+            RemoteReceiver b = remoteReceiver;
+            RemoteSender c = relaySender;
+            RemoteReceiver d = relayReceiver;
+            remoteSender = null;
+            remoteReceiver = null;
+            relaySender = null;
+            relayReceiver = null;
+            if (a != null) a.Stop();
+            if (b != null) b.Stop();
+            if (c != null) c.Stop();
+            if (d != null) d.Stop();
         }
 
         private void Loop()
@@ -122,11 +238,76 @@ namespace GamepadMouse
 
             try
             {
+                string lastMsg = "";
+                int seq = 0;
                 while (running)
                 {
-                    bool ok = pads.Poll(state);
-                    string msg = pads.TakeMessage();
-                    if (!string.IsNullOrEmpty(msg)) Raise(msg);
+                    string mode = remoteMode;
+                    RemoteSender sender = remoteSender;
+                    RemoteReceiver receiver = remoteReceiver;
+                    RemoteSender relaySend = relaySender;
+                    RemoteReceiver relayRecv = relayReceiver;
+
+                    // 显式发送端：只把状态送出去，不控制本机鼠标
+                    if (mode == "send" && sender != null)
+                    {
+                        bool sOk = pads.Poll(state);
+                        string sMsg = pads.TakeMessage();
+                        if (!string.IsNullOrEmpty(sMsg) && sMsg != lastMsg) { lastMsg = sMsg; Raise(sMsg); }
+
+                        sender.Offer(state, sOk, ++seq);
+                        Connected = sOk;
+                        Backend = sOk ? state.Backend : "-";
+                        Device = sOk ? state.DeviceName : "";
+                        LiveMoveX = state.MoveX;
+                        LiveMoveY = state.MoveY;
+                        LiveScrollX = state.ScrollX;
+                        LiveScrollY = state.ScrollY;
+
+                        if (sender.Status != lastMsg) { lastMsg = sender.Status; Raise("远程发送：" + sender.Status); }
+                        RemoteStatus = sender.Status;
+                        last = sw.Elapsed.TotalSeconds;
+                        Thread.Sleep(sleepMs);
+                        continue;
+                    }
+
+                    bool ok;
+                    string msg;
+                    if (mode == "recv" && receiver != null)
+                    {
+                        ok = receiver.Poll(state);
+                        msg = receiver.Status;
+                        RemoteStatus = receiver.Status;
+                    }
+                    else if (relayRecv != null)
+                    {
+                        // 远程桌面会话：优先用控制台会话送来的手柄状态；没有就退回本地手柄
+                        ok = relayRecv.Poll(state);
+                        if (ok)
+                        {
+                            msg = relayRecv.Status;
+                            RemoteStatus = "本机中继：" + relayRecv.Status;
+                        }
+                        else
+                        {
+                            ok = pads.Poll(state);
+                            msg = pads.TakeMessage();
+                            RemoteStatus = "本机中继：等待控制台会话…";
+                        }
+                    }
+                    else
+                    {
+                        ok = pads.Poll(state);
+                        msg = pads.TakeMessage();
+                    }
+                    if (!string.IsNullOrEmpty(msg) && msg != lastMsg)
+                    {
+                        lastMsg = msg;
+                        Raise(msg);
+                    }
+
+                    // 控制台会话：正常本机使用的同时，把状态流给远程桌面会话里的实例
+                    if (relaySend != null) relaySend.Offer(state, ok, ++seq);
 
                     double now = sw.Elapsed.TotalSeconds;
                     double dt = now - last;
