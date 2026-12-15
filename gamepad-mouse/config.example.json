@@ -44,5 +44,9 @@
       "explorer.exe",
       "GamepadMouse.exe"
     ]
-  }
+  },
+  "remoteMode": "off",
+  "remoteHost": "",
+  "remotePort": 50505,
+  "autoRdpRelay": true
 }
