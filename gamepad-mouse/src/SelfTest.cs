@@ -50,6 +50,9 @@ namespace GamepadMouse
             Section("游戏模式判定");
             CheckGameMode(cfg);
 
+            Section("远程桥（Windows App / 远程桌面）");
+            CheckRemote(cfg);
+
             Section("配置读写");
             CheckConfigRoundTrip(cfg, configPath);
 
@@ -374,6 +377,79 @@ namespace GamepadMouse
 
             string proc = GameDetector.ProcessNameOfWindow(Native.GetForegroundWindow());
             Console.WriteLine("  [信息] 当前前台进程：" + (proc.Length == 0 ? "（读不到）" : proc));
+        }
+
+        private static void CheckRemote(Config cfg)
+        {
+            PadState src = new PadState();
+            src.Connected = true;
+            src.MoveX = 0.5f;
+            src.MoveY = -0.25f;
+            src.ScrollY = 0.75f;
+            src.Add("A");
+            src.Add("LB");
+            src.Add("DPADUP");
+            src.Add("B3");
+
+            byte[] pkt = RemoteCodec.Encode(src, true, 7);
+            Check("远程协议：包长 20 字节", pkt.Length == 20, "len = " + pkt.Length);
+
+            PadState dst = new PadState();
+            int seq;
+            bool ok = RemoteCodec.Decode(pkt, 0, dst, out seq);
+            Check("远程协议：能解回来", ok && seq == 7, "ok = " + ok + "，seq = " + seq);
+            Check("远程协议：按键一致",
+                dst.Pressed("A") && dst.Pressed("LB") && dst.Pressed("B3") && dst.Pressed("DPADUP") && dst.Pressed("POVUP"),
+                "A / LB / B3 / DPADUP / POVUP");
+            Check("远程协议：摇杆误差 < 0.001",
+                Math.Abs(dst.MoveX - 0.5f) < 0.001f && Math.Abs(dst.MoveY + 0.25f) < 0.001f
+                && Math.Abs(dst.ScrollY - 0.75f) < 0.001f,
+                "x=" + dst.MoveX.ToString("0.000", CultureInfo.InvariantCulture)
+                + " y=" + dst.MoveY.ToString("0.000", CultureInfo.InvariantCulture));
+
+            PadState offState = new PadState();
+            RemoteCodec.Decode(RemoteCodec.Encode(null, false, 8), 0, offState, out seq);
+            Check("远程协议：断开包不带动作用", !offState.Connected && !offState.Pressed("A"), "");
+
+            // 回环 TCP：接收端监听 -> 客户端发一包 -> Poll 拿到
+            Random rnd = new Random();
+            RemoteReceiver recv = null;
+            string err = "";
+            bool started = false;
+            int port = 0;
+            for (int attempt = 0; attempt < 8 && !started; attempt++)
+            {
+                port = 53000 + rnd.Next(2000);
+                recv = new RemoteReceiver(port, true);
+                started = recv.Start(out err);
+            }
+            Check("远程接收端：能监听本机端口", started, started ? ("127.0.0.1:" + port) : err);
+
+            if (started)
+            {
+                try
+                {
+                    System.Net.Sockets.TcpClient client = new System.Net.Sockets.TcpClient();
+                    client.Connect("127.0.0.1", port);
+                    byte[] p1 = RemoteCodec.Encode(src, true, 10);
+                    System.Net.Sockets.NetworkStream ns = client.GetStream();
+                    ns.Write(p1, 0, p1.Length);
+                    ns.Flush();
+                    Thread.Sleep(300);
+
+                    PadState got = new PadState();
+                    bool live = recv.Poll(got);
+                    Check("远程回环：收到了手柄状态",
+                        live && got.Pressed("A") && Math.Abs(got.MoveX - 0.5f) < 0.001f,
+                        "live = " + live + "，设备 = " + got.DeviceName);
+                    client.Close();
+                }
+                catch (Exception ex)
+                {
+                    Check("远程回环：收发", false, ex.Message);
+                }
+                recv.Stop();
+            }
         }
 
         private static void CheckConfigRoundTrip(Config cfg, string configPath)
