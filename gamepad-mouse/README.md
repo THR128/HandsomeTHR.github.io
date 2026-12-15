@@ -15,7 +15,7 @@
 ## 界面长什么样
 
 ```
-┌ 手柄当鼠标 v1.2.0 ────────────────● 运行中 ┐
+┌ 手柄当鼠标 v1.3.0 ────────────────● 运行中 ┐
 │ 状态：手柄 / 后端 / 实时输入 / 死区        │
 │       游戏模式开关 + 判定状态               │
 │ 按键映射：8 行，每行 [当前键] [改] [清空]   │
@@ -63,6 +63,28 @@ GamepadMouse.exe --gamecheck
 }
 ```
 
+## 远程控制（Windows App / 远程桌面）
+
+Windows App / 远程桌面（RDP）只转发键盘和鼠标，**不会把客户端的手柄透传给被控电脑**。所以用「本地读手柄 → 网络 → 目标会话注入鼠标」的桥接，同一个 exe 有两种角色。
+
+### 同一台电脑：iPad 用 Windows App 控制这台（手柄也插在这台）
+
+**自动，不用配。** 刚才装的那个开机自启项就够用：
+
+1. 控制台会话里的实例（开机自启、缩在托盘那个）除了本机正常用，还会把实时手柄状态发到 `127.0.0.1:50505`。
+2. 从 iPad 用 Windows App 登录这台电脑时，Windows 会开一个**远程桌面会话**，登录时启动文件夹的快捷方式会在那个会话里再拉起一份工具。它检测到自己在远程会话里（`SM_REMOTESESSION`），自动改为监听 `127.0.0.1:50505`，把收到的状态转成鼠标事件注入这个会话——iPad 上就能看到光标动了。
+3. 断开远程桌面后，那个会话里的实例随会话结束；控制台里的实例继续本机使用。两份共用同一份 `config.json`，按键和手感一致。
+
+要确认生效：远程桌面里右下角托盘（该会话自己的托盘）有绿色图标，界面上「手柄」显示「远程手柄 127.0.0.1:…」。如果远程会话里没自动起来，点远程桌面里「开始 → 手柄当鼠标」即可。自动中继可以在界面「远程…」里关掉（`autoRdpRelay`）。
+
+### 跨电脑：手柄在本地、控制另一台电脑
+
+1. **被控电脑**上放一份 exe，运行 `GamepadMouse.exe --remote-recv`（或界面「远程…」→ 接收端）。首次会弹 Windows 防火墙，允许 TCP 50505 入站。
+2. **本地电脑**运行 `GamepadMouse.exe --remote-send 192.168.1.50`（或界面「远程…」→ 发送端）。端口默认 50505，可加 `--remote-port` 或在地址里写 `IP:端口`。
+3. 本地发送端**不会动本机鼠标**；远端收到后注入。跨网段需要端口映射，推荐在局域网或 VPN 里用。
+
+远程协议只有 `127.0.0.1` 或显式配置的地址会连，默认不开放任何公网端口。`--remote-send`/`--remote-recv` 只是给当前配置的临时覆盖，点「保存并应用」才会写进 `config.json`。
+
 ## 默认映射
 
 | 操作 | 手柄 |
@@ -100,6 +122,9 @@ GamepadMouse.exe --gamecheck
 | `--list` | 列出后端和当前连接的手柄 |
 | `--monitor` | 监视模式：实时打印摇杆数值、按键、XInput 数据包序号 `pkt` |
 | `--gamecheck` | 打印游戏模式的判定结果和依据（排查误判用） |
+| `--remote-recv` | 远程桥接收端：在被控电脑上监听（默认端口 50505） |
+| `--remote-send <host[:port]>` | 远程桥发送端：把本机手柄发给远端 |
+| `--remote-port <n>` | 远程桥端口（默认 50505） |
 | `--selftest` | 自检：结构体、光标注入、死区、滚轮、按键路由、改键捕获、漂移校准、配置读写 |
 | `--write-config` | 只生成/覆盖默认配置文件然后退出 |
 | `--config <路径>` | 指定配置文件（默认 exe 同目录 `config.json`） |
@@ -153,7 +178,12 @@ GamepadMouse.exe --gamecheck
     "detectBorderlessFullscreen": true,
     "gameProcesses": [],
     "ignoreProcesses": ["explorer.exe", "GamepadMouse.exe"]
-  }
+  },
+
+  "remoteMode": "off",        // off | send | recv
+  "remoteHost": "",           // 发送端填接收端地址
+  "remotePort": 50505,
+  "autoRdpRelay": true        // 同一台电脑的远程桌面自动中继
 }
 ```
 
@@ -219,6 +249,9 @@ gamepad-mouse/
     ButtonRouter.cs 绑定、边沿、灵敏度、暂停/退出
     Engine.cs      轮询线程 + 可离线喂数据的 Tick + 改键/校准
     MainForm.cs    WinForms 界面
+    GameMode.cs    全屏/进程游戏检测
+    Remote.cs      远程桥：协议 / 发送端 / 接收端
+    RemoteDialog.cs 远程设置对话框
     SelfTest.cs    自检
     Program.cs     入口、命令行、控制台模式
   build.ps1       编译脚本（.NET Framework 自带 csc，GUI 子系统）
