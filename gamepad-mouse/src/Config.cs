@@ -66,6 +66,13 @@ namespace GamepadMouse
         public Bindings Bindings = new Bindings();
         public GameModeSettings GameMode = new GameModeSettings();
 
+        // 远程桥（Windows App / 远程桌面不转发手柄，靠这个把状态送过去）
+        public string RemoteMode = "off";     // off | send | recv
+        public string RemoteHost = "";        // 发送端填接收端 IP
+        public int RemotePort = 50505;
+        /// <summary>控制台会话自动把状态发到 127.0.0.1:端口，远程桌面会话里的实例自动收下并注入。</summary>
+        public bool AutoRdpRelay = true;
+
         public readonly List<string> Warnings = new List<string>();
 
         private static readonly HashSet<string> KnownKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -74,7 +81,8 @@ namespace GamepadMouse
             "sensitivity", "sensitivityStep", "sensitivityMin", "sensitivityMax",
             "invertMoveX", "invertMoveY", "scrollDeadzone", "scrollRate",
             "invertScrollX", "invertScrollY", "doubleClickMs", "exitHoldMs",
-            "winmmFlipY", "winmmAxes", "bindings", "gameMode"
+            "winmmFlipY", "winmmAxes", "bindings", "gameMode",
+            "remoteMode", "remoteHost", "remotePort", "autoRdpRelay"
         };
 
         private static readonly HashSet<string> KnownGameModeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -197,6 +205,11 @@ namespace GamepadMouse
                 c.GameMode.IgnoreProcesses = ReadStringArray(gm, "ignoreProcesses", c.GameMode.IgnoreProcesses, c.Warnings);
             }
 
+            c.RemoteMode = ReadString(d, "remoteMode", c.RemoteMode, c.Warnings);
+            c.RemoteHost = ReadString(d, "remoteHost", c.RemoteHost, c.Warnings);
+            c.RemotePort = ReadInt(d, "remotePort", c.RemotePort, c.Warnings);
+            c.AutoRdpRelay = ReadBool(d, "autoRdpRelay", c.AutoRdpRelay, c.Warnings);
+
             c.Sanitize();
             return c;
         }
@@ -206,6 +219,17 @@ namespace GamepadMouse
             if (DeviceIndex < -1) DeviceIndex = -1;
             if (PollHz < 20) PollHz = 20;
             if (PollHz > 1000) PollHz = 1000;
+
+            if (RemoteMode == null) RemoteMode = "off";
+            RemoteMode = RemoteMode.Trim().ToLowerInvariant();
+            if (RemoteMode != "off" && RemoteMode != "send" && RemoteMode != "recv")
+            {
+                Warnings.Add("remoteMode 只能是 off / send / recv，已改用 off");
+                RemoteMode = "off";
+            }
+            if (RemoteHost == null) RemoteHost = "";
+            RemoteHost = RemoteHost.Trim();
+            if (RemotePort < 1 || RemotePort > 65535) RemotePort = 50505;
 
             Deadzone = Clamp01(Deadzone);
             ScrollDeadzone = Clamp01(ScrollDeadzone);
@@ -287,7 +311,11 @@ namespace GamepadMouse
             sb.Append("    \"detectBorderlessFullscreen\": ").Append(B(GameMode.DetectBorderlessFullscreen)).Append(",\n");
             sb.Append("    \"gameProcesses\": ").Append(JsonArray(GameMode.GameProcesses)).Append(",\n");
             sb.Append("    \"ignoreProcesses\": ").Append(JsonArray(GameMode.IgnoreProcesses)).Append("\n");
-            sb.Append("  }\n");
+            sb.Append("  },\n");
+            sb.Append("  \"remoteMode\": \"").Append(Escape(RemoteMode)).Append("\",\n");
+            sb.Append("  \"remoteHost\": \"").Append(Escape(RemoteHost)).Append("\",\n");
+            sb.Append("  \"remotePort\": ").Append(RemotePort.ToString(CultureInfo.InvariantCulture)).Append(",\n");
+            sb.Append("  \"autoRdpRelay\": ").Append(B(AutoRdpRelay)).Append("\n");
             sb.Append("}\n");
             return sb.ToString();
         }
