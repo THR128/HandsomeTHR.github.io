@@ -188,6 +188,7 @@ namespace GamepadMouse
         public const int GWL_STYLE = -16;
         public const int MONITOR_DEFAULTTONEAREST = 2;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        public const int SM_REMOTESESSION = 0x1000;
 
         [DllImport("shell32.dll")]
         public static extern int SHQueryUserNotificationState(out int state);
