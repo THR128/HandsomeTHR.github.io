@@ -21,6 +21,9 @@ namespace GamepadMouse
         public bool Ui;
         public bool GameCheck;
         public bool StartMinimized;
+        public bool RemoteRecv;
+        public string RemoteSendHost;
+        public int RemotePort = int.MinValue;
         public string Backend;
         public int DeviceIndex = int.MinValue;
         public int PollHz = int.MinValue;
@@ -75,6 +78,25 @@ namespace GamepadMouse
                     case "--start-minimized":
                     case "--minimized":
                         o.StartMinimized = true;
+                        break;
+                    case "--remote-recv":
+                        o.RemoteRecv = true;
+                        break;
+                    case "--remote-send":
+                        {
+                            string v = inline ?? Next(args, ref i);
+                            if (v == null) o.Errors.Add("--remote-send 需要远端地址，例如 192.168.1.50 或 192.168.1.50:50505");
+                            else o.RemoteSendHost = v;
+                        }
+                        break;
+                    case "--remote-port":
+                        {
+                            string v = inline ?? Next(args, ref i);
+                            int n;
+                            if (v != null && int.TryParse(v, System.Globalization.NumberStyles.Integer,
+                                    System.Globalization.CultureInfo.InvariantCulture, out n)) o.RemotePort = n;
+                            else o.Errors.Add("--remote-port 需要一个整数（1~65535）");
+                        }
                         break;
                     case "--config":
                         {
@@ -226,6 +248,24 @@ namespace GamepadMouse
             if (opt.PollHz != int.MinValue) cfg.PollHz = opt.PollHz;
             if (!double.IsNaN(opt.Sensitivity)) cfg.Sensitivity = opt.Sensitivity;
             if (!double.IsNaN(opt.Speed)) cfg.MaxSpeed = opt.Speed;
+
+            if (opt.RemoteRecv) cfg.RemoteMode = "recv";
+            if (opt.RemoteSendHost != null)
+            {
+                string h = opt.RemoteSendHost.Trim();
+                int p;
+                int colon = h.LastIndexOf(':');
+                if (colon > 0 && int.TryParse(h.Substring(colon + 1), System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out p))
+                {
+                    h = h.Substring(0, colon);
+                    cfg.RemotePort = p;
+                }
+                cfg.RemoteHost = h;
+                cfg.RemoteMode = "send";
+            }
+            if (opt.RemotePort != int.MinValue) cfg.RemotePort = opt.RemotePort;
+
             cfg.Sanitize();
 
             foreach (string w in cfg.Warnings) ConsoleHelper.Warn(w);
@@ -319,6 +359,10 @@ namespace GamepadMouse
             Console.WriteLine("  --list            列出手柄后端与已连接设备");
             Console.WriteLine("  --monitor         监视模式：实时打印摇杆与按键，排查映射用");
             Console.WriteLine("  --gamecheck       看游戏模式现在判定成什么、依据是什么");
+            Console.WriteLine("  --remote-recv     远程桥接收端：在被控电脑上监听（默认端口 50505）");
+            Console.WriteLine("  --remote-send <host[:port]>  远程桥发送端：把本机手柄发给远端");
+            Console.WriteLine("  --remote-port <n> 远程桥端口（默认 50505）");
+            Console.WriteLine("  --start-minimized 启动后只驻留托盘，不弹窗口（开机自启用）");
             Console.WriteLine("  --selftest        自检：结构体、注入、死区、滚轮、按键、配置");
             Console.WriteLine("  --write-config    写出配置文件后退出");
             Console.WriteLine("  --config <路径>   指定配置文件（默认 exe 同目录 config.json）");
