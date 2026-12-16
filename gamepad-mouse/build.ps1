@@ -35,6 +35,7 @@ $cscArgs = @(
     '/codepage:65001'
     '/r:System.Windows.Forms.dll'
     '/r:System.Drawing.dll'
+    '/r:System.ServiceProcess.dll'
     '/win32icon:' + $ico
     '/resource:' + $ico + ',GamepadMouse.icon.ico'
     '/out:' + $out
