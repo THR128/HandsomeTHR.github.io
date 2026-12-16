@@ -32,7 +32,18 @@ namespace GamepadMouse
         private volatile RemoteReceiver remoteReceiver;
         private volatile RemoteSender relaySender;
         private volatile RemoteReceiver relayReceiver;
+        private volatile RemoteSender lockSender;
         private volatile string remoteMode = "off";
+        /// <summary>显式接收端是否只监听 127.0.0.1（锁屏辅助用）。</summary>
+        public bool RemoteListenLoopbackOnly;
+
+        /// <summary>本机锁屏辅助监听的端口：远程端口 + 1，避开远程桥自己的端口。</summary>
+        public static int LockRelayPort(Config c)
+        {
+            int p = c.RemotePort;
+            if (p < 1 || p >= 65535) return 50506;
+            return p + 1;
+        }
         public volatile string RemoteStatus = "关闭";
 
         private Thread thread;
@@ -89,6 +100,8 @@ namespace GamepadMouse
 
         public Config Config { get { return cfg; } }
         public bool DryRun { get; set; }
+        /// <summary>锁屏辅助里关掉「按住 Start 退出」，免得把常驻辅助进程弄没了。</summary>
+        public bool AllowExit = true;
         public bool Paused { get { return router.Paused; } }
         public double Sensitivity { get { return router.Sensitivity; } }
         public bool LeftHeld { get { return mouse.LeftHeld; } }
@@ -158,7 +171,7 @@ namespace GamepadMouse
 
             if (mode == "recv")
             {
-                RemoteReceiver r = new RemoteReceiver(cfg.RemotePort, false);
+                RemoteReceiver r = new RemoteReceiver(cfg.RemotePort, RemoteListenLoopbackOnly);
                 string err;
                 if (!r.Start(out err))
                 {
@@ -173,9 +186,17 @@ namespace GamepadMouse
                 return;
             }
 
+            // 锁屏辅助进程（SYSTEM，Winlogon 桌面）需要本实例把手柄状态送过去；
+            // 走 127.0.0.1 的下一号端口，不管当前是不是远程会话、不管自动中继开没开。
+            {
+                RemoteSender ls = new RemoteSender("127.0.0.1", LockRelayPort(cfg));
+                lockSender = ls;
+                ls.Start();
+            }
+
             if (!cfg.AutoRdpRelay)
             {
-                RemoteStatus = "关闭";
+                RemoteStatus = "关闭（锁屏辅助数据已就绪）";
                 return;
             }
 
@@ -219,14 +240,17 @@ namespace GamepadMouse
             RemoteReceiver b = remoteReceiver;
             RemoteSender c = relaySender;
             RemoteReceiver d = relayReceiver;
+            RemoteSender e = lockSender;
             remoteSender = null;
             remoteReceiver = null;
             relaySender = null;
             relayReceiver = null;
+            lockSender = null;
             if (a != null) a.Stop();
             if (b != null) b.Stop();
             if (c != null) c.Stop();
             if (d != null) d.Stop();
+            if (e != null) e.Stop();
         }
 
         private void Loop()
@@ -247,6 +271,7 @@ namespace GamepadMouse
                     RemoteReceiver receiver = remoteReceiver;
                     RemoteSender relaySend = relaySender;
                     RemoteReceiver relayRecv = relayReceiver;
+                    RemoteSender lockSend = lockSender;
 
                     // 显式发送端：只把状态送出去，不控制本机鼠标
                     if (mode == "send" && sender != null)
@@ -278,6 +303,12 @@ namespace GamepadMouse
                         ok = receiver.Poll(state);
                         msg = receiver.Status;
                         RemoteStatus = receiver.Status;
+                        if (!ok)
+                        {
+                            // 没收到远端状态时退回本机手柄；锁屏辅助在没人给它送数据时也能用
+                            ok = pads.Poll(state);
+                            msg = pads.TakeMessage();
+                        }
                     }
                     else if (relayRecv != null)
                     {
@@ -308,6 +339,8 @@ namespace GamepadMouse
 
                     // 控制台会话：正常本机使用的同时，把状态流给远程桌面会话里的实例
                     if (relaySend != null) relaySend.Offer(state, ok, ++seq);
+                    // 锁屏辅助（同机 SYSTEM 进程）一直喂
+                    if (lockSend != null) lockSend.Offer(state, ok, ++seq);
 
                     double now = sw.Elapsed.TotalSeconds;
                     double dt = now - last;
@@ -419,7 +452,7 @@ namespace GamepadMouse
             router.Update(st, DateTime.UtcNow);
             if (!string.IsNullOrEmpty(router.Note)) Raise(router.Note);
             Hint = router.Note ?? "";
-            if (router.ExitRequested) ExitRequested = true;
+            if (router.ExitRequested && AllowExit) ExitRequested = true;
 
             if (!router.Paused && dt > 0) pointer.Apply(st, router.Sensitivity, dt);
 
