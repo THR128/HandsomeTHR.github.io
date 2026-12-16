@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,6 +22,9 @@ namespace GamepadMouse
         public bool Ui;
         public bool GameCheck;
         public bool StartMinimized;
+        public bool Service;
+        public bool LockHelper;
+        public string LockService;
         public bool RemoteRecv;
         public string RemoteSendHost;
         public int RemotePort = int.MinValue;
@@ -78,6 +82,19 @@ namespace GamepadMouse
                     case "--start-minimized":
                     case "--minimized":
                         o.StartMinimized = true;
+                        break;
+                    case "--service":
+                        o.Service = true;
+                        break;
+                    case "--lock-helper":
+                        o.LockHelper = true;
+                        break;
+                    case "--lock-service":
+                        {
+                            string v = inline ?? Next(args, ref i);
+                            if (v == null) o.Errors.Add("--lock-service 需要 install / uninstall / status / log");
+                            else o.LockService = v;
+                        }
                         break;
                     case "--remote-recv":
                         o.RemoteRecv = true;
@@ -213,6 +230,24 @@ namespace GamepadMouse
         private static int Main(string[] args)
         {
             Options opt = Options.Parse(args);
+
+            // 服务 / 锁屏辅助 / 服务管理：不进界面，也不走普通控制台初始化
+            if (opt.Service)
+            {
+                string svcCfg = opt.ConfigPath ?? DefaultConfigPath();
+                ServiceBase.Run(new LockService(Assembly.GetExecutingAssembly().Location, svcCfg));
+                return 0;
+            }
+            if (opt.LockHelper)
+            {
+                return LockHelper.Run(opt.ConfigPath ?? DefaultConfigPath());
+            }
+            if (!string.IsNullOrEmpty(opt.LockService))
+            {
+                ConsoleHelper.Init();
+                return LockServiceManager.RunCli(opt.LockService, Assembly.GetExecutingAssembly().Location,
+                    opt.ConfigPath ?? DefaultConfigPath());
+            }
 
             // 只有"纯命令行动作"才走控制台；--config / --backend 这类也算界面参数
             bool cliAction = opt.Help || opt.List || opt.Monitor || opt.SelfTest
@@ -363,6 +398,7 @@ namespace GamepadMouse
             Console.WriteLine("  --remote-send <host[:port]>  远程桥发送端：把本机手柄发给远端");
             Console.WriteLine("  --remote-port <n> 远程桥端口（默认 50505）");
             Console.WriteLine("  --start-minimized 启动后只驻留托盘，不弹窗口（开机自启用）");
+            Console.WriteLine("  --lock-service install|uninstall|status|log  锁屏/登录界面接管（需管理员）");
             Console.WriteLine("  --selftest        自检：结构体、注入、死区、滚轮、按键、配置");
             Console.WriteLine("  --write-config    写出配置文件后退出");
             Console.WriteLine("  --config <路径>   指定配置文件（默认 exe 同目录 config.json）");
