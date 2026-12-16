@@ -149,6 +149,15 @@ namespace GamepadMouse
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool GetUserObjectInformationW(IntPtr h, int index, StringBuilder buf, int len, out int needed);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetThreadDesktop(IntPtr hDesktop);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool CloseDesktop(IntPtr h);
+
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern IntPtr OpenSCManagerW(string machine, string db, uint access);
 
@@ -189,6 +198,33 @@ namespace GamepadMouse
                 return GetUserObjectInformationW(h, 2, sb, sb.Capacity * 2, out need) ? sb.ToString() : "?";
             }
             catch (Exception) { return "?"; }
+        }
+
+        /// <summary>当前会话的输入桌面（锁屏时应该是 Winlogon，解锁后是 Default）。</summary>
+        public static string ObjectName(IntPtr h)
+        {
+            if (h == IntPtr.Zero) return "?";
+            StringBuilder sb = new StringBuilder(260);
+            int need;
+            return GetUserObjectInformationW(h, 2, sb, sb.Capacity * 2, out need) ? sb.ToString() : "?";
+        }
+
+        public static string InputDesktopName()
+        {
+            try
+            {
+                IntPtr h = OpenInputDesktop(0, false, 0x000F01FF);
+                if (h == IntPtr.Zero) h = OpenInputDesktop(0, false, 0x0001);
+                if (h == IntPtr.Zero) return "<打不开 err=" + Marshal.GetLastWin32Error() + ">";
+                try
+                {
+                    StringBuilder sb = new StringBuilder(260);
+                    int need;
+                    return GetUserObjectInformationW(h, 2, sb, sb.Capacity * 2, out need) ? sb.ToString() : "<读名失败>";
+                }
+                finally { CloseDesktop(h); }
+            }
+            catch (Exception ex) { return "<异常 " + ex.Message + ">"; }
         }
 
         public static bool EnablePrivileges()
@@ -265,7 +301,101 @@ namespace GamepadMouse
         }
     }
 
-    /// <summary>LocalSystem 服务：给每个活动会话在 Winlogon 桌面上养一个锁屏辅助进程。</summary>
+    /// <summary>
+    /// 让注入线程跟着当前输入桌面走：解锁时呆在 Default（不注入），锁屏 / UAC 时切到 Winlogon（注入）。
+    /// SetThreadDesktop 只影响调用线程，所以必须在引擎的轮询线程里调用 Check()。
+    /// </summary>
+    internal sealed class InputDesktopGate
+    {
+        private IntPtr attachedHandle;
+        private string attachedName = "Default";
+        private IntPtr pendingHandle;
+        private string pendingName = "";
+        private bool leaving;
+        private DateTime nextCheck = DateTime.MinValue;
+        private DateTime nextFailLog = DateTime.MinValue;
+
+        public bool Check()
+        {
+            try
+            {
+                DateTime now = DateTime.UtcNow;
+                if (!leaving && now >= nextCheck)
+                {
+                    nextCheck = now.AddMilliseconds(200);
+                    IntPtr h = LockNative.OpenInputDesktop(0, false, 0x000F01FF);
+                    if (h == IntPtr.Zero) h = LockNative.OpenInputDesktop(0, false, 0x0001);
+                    if (h == IntPtr.Zero)
+                    {
+                        LogFail("OpenInputDesktop 失败 err=" + Marshal.GetLastWin32Error());
+                    }
+                    else
+                    {
+                        string name = LockNative.ObjectName(h);
+                        if (name == attachedName)
+                        {
+                            LockNative.CloseDesktop(h);
+                        }
+                        else if (attachedName == "Winlogon" && name != "Winlogon")
+                        {
+                            // 要离开 Winlogon：先让这一帧在 Winlogon 上松开按键，下一帧再切走
+                            pendingHandle = h;
+                            pendingName = name;
+                            leaving = true;
+                        }
+                        else
+                        {
+                            SwitchTo(h, name);
+                        }
+                    }
+                }
+
+                if (leaving)
+                {
+                    // 上一帧已经松过键了，现在切到新的输入桌面
+                    IntPtr h = pendingHandle;
+                    string name = pendingName;
+                    pendingHandle = IntPtr.Zero;
+                    leaving = false;
+                    if (h != IntPtr.Zero) SwitchTo(h, name);
+                    return false;
+                }
+
+                return attachedName == "Winlogon";
+            }
+            catch (Exception ex)
+            {
+                LogFail("切换桌面异常 " + ex.Message);
+                return false;
+            }
+        }
+
+        private void SwitchTo(IntPtr h, string name)
+        {
+            if (!LockNative.SetThreadDesktop(h))
+            {
+                LogFail("SetThreadDesktop(" + name + ") 失败 err=" + Marshal.GetLastWin32Error());
+                LockNative.CloseDesktop(h);
+                return;
+            }
+            IntPtr old = attachedHandle;
+            string oldName = attachedName;
+            attachedHandle = h;
+            attachedName = name;
+            if (old != IntPtr.Zero) LockNative.CloseDesktop(old);
+            LockLog.Write("注入桌面切换：" + oldName + " → " + name);
+        }
+
+        private void LogFail(string text)
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - nextFailLog).TotalMilliseconds < 3000) return;
+            nextFailLog = now;
+            LockLog.Write("桌面门控：" + text);
+        }
+    }
+
+    /// <summary>LocalSystem 服务：给每个活动会话的 Default 桌面养一个 SYSTEM 辅助进程，由它跟着输入桌面切到 Winlogon。</summary>
     internal sealed class LockService : ServiceBase
     {
         private readonly string exePath;
@@ -347,7 +477,7 @@ namespace GamepadMouse
                                 }
                                 int err;
                                 int newPid = LockNative.SpawnProcessInSession(exePath, "--lock-helper --config \"" + configPath + "\"",
-                                    si.SessionId, "WinSta0\\Winlogon", out err);
+                                    si.SessionId, "WinSta0\\Default", out err);
                                 if (newPid > 0)
                                 {
                                     seen[si.SessionId] = newPid;
@@ -457,22 +587,37 @@ namespace GamepadMouse
                     Engine engine = new Engine(cfg);
                     engine.RemoteListenLoopbackOnly = true;
                     engine.AllowExit = false;
+                    engine.DesktopGate = new InputDesktopGate().Check;
+                    Mouse.DebugLog = delegate(string m) { LockLog.Write("注入：" + m); };
                     engine.Log += delegate(string m) { LockLog.Write("锁屏引擎：" + m); };
                     engine.Start();
                     LockLog.Write("锁屏引擎已启动：模式=本地手柄，桌面=" + LockNative.DesktopName());
                     bool lastConnected = false;
                     bool first = true;
+                    int checkNo = 0;
                     DateTime nextCheck = DateTime.UtcNow;
                     while (engine.Running)
                     {
                         if (DateTime.UtcNow >= nextCheck)
                         {
                             nextCheck = DateTime.UtcNow.AddSeconds(2);
+                            checkNo++;
                             if (first || engine.Connected != lastConnected)
                             {
                                 first = false;
                                 lastConnected = engine.Connected;
                                 LockLog.Write("手柄连接=" + lastConnected + "，后端=" + engine.Backend + "，设备=" + engine.Device);
+                            }
+                            if (checkNo % 15 == 0)
+                            {
+                                Mouse ml = engine.MouseLayer;
+                                LockLog.Write("状态：桌面=" + LockNative.DesktopName() + "，输入桌面=" + LockNative.InputDesktopName()
+                                    + "，连接=" + engine.Connected + "，后端=" + engine.Backend
+                                    + "，左杆=" + engine.LiveMoveX.ToString("0.00") + "," + engine.LiveMoveY.ToString("0.00")
+                                    + "，右杆=" + engine.LiveScrollX.ToString("0.00") + "," + engine.LiveScrollY.ToString("0.00")
+                                    + "，暂停=" + engine.Paused
+                                    + "，移动成功/失败=" + ml.RealMoveOk + "/" + ml.RealMoveFail
+                                    + "，按键成功/失败=" + ml.RealSendOk + "/" + ml.RealSendFail);
                             }
                             DateTime now = File.Exists(configPath) ? File.GetLastWriteTimeUtc(configPath) : DateTime.MinValue;
                             if (now != stamp) { LockLog.Write("锁屏辅助发现配置变化，重启引擎"); break; }
