@@ -13,7 +13,7 @@ namespace GamepadMouse
         private static readonly Color Accent = Color.FromArgb(7, 193, 96);
         private static readonly Color Muted = Color.FromArgb(110, 120, 130);
         private static readonly Color PageBg = Color.FromArgb(246, 248, 249);
-        private const string Version = "1.3.0";
+        private const string Version = "1.4.0";
         private const string ReadmeUrl = "https://github.com/THR128/HandsomeTHR.github.io/tree/main/gamepad-mouse";
 
         private static readonly string[,] Actions =
@@ -696,7 +696,7 @@ namespace GamepadMouse
 
         private void OnRemoteClick()
         {
-            using (RemoteDialog dlg = new RemoteDialog(cfg, engine))
+            using (RemoteDialog dlg = new RemoteDialog(cfg, engine, configPath))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
