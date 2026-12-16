@@ -21,6 +21,23 @@ namespace GamepadMouse
         /// <summary>真正发生位移的次数（死区测试要看它是 0）。</summary>
         public int MoveCalls;
 
+        /// <summary>注入诊断：真实调用成功/失败计数，以及失败日志回调（锁屏辅助排查用）。</summary>
+        public int RealMoveOk;
+        public int RealMoveFail;
+        public int RealSendOk;
+        public int RealSendFail;
+        public static Action<string> DebugLog;
+        private static DateTime lastFailLog = DateTime.MinValue;
+
+        private static void Fail(string text)
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - lastFailLog).TotalMilliseconds < 1000) return;
+            lastFailLog = now;
+            Action<string> d = DebugLog;
+            if (d != null) { try { d(text); } catch (Exception) { } }
+        }
+
         public bool LeftHeld { get { return leftDown; } }
         public bool RightHeld { get { return rightDown; } }
         public bool MiddleHeld { get { return middleDown; } }
@@ -41,8 +58,21 @@ namespace GamepadMouse
             if (DryRun) return;
 
             POINT p;
-            if (!Native.GetCursorPos(out p)) return;
-            Native.SetCursorPos(p.X + ix, p.Y + iy);
+            if (!Native.GetCursorPos(out p))
+            {
+                RealMoveFail++;
+                Fail("GetCursorPos 失败 err=" + Marshal.GetLastWin32Error());
+                return;
+            }
+            if (Native.SetCursorPos(p.X + ix, p.Y + iy))
+            {
+                RealMoveOk++;
+            }
+            else
+            {
+                RealMoveFail++;
+                Fail("SetCursorPos 失败 err=" + Marshal.GetLastWin32Error() + " from " + p.X + "," + p.Y + " to " + (p.X + ix) + "," + (p.Y + iy));
+            }
         }
 
         public void LeftDown() { if (!leftDown) { leftDown = true; Send(Native.MOUSEEVENTF_LEFTDOWN, 0); } }
@@ -87,7 +117,16 @@ namespace GamepadMouse
             buf[0].type = Native.INPUT_MOUSE;
             buf[0].mi.dwFlags = flag;
             buf[0].mi.mouseData = data;
-            Native.SendInput(1, buf, Marshal.SizeOf(typeof(INPUT)));
+            uint sent = Native.SendInput(1, buf, Marshal.SizeOf(typeof(INPUT)));
+            if (sent == 0)
+            {
+                RealSendFail++;
+                Fail("SendInput 失败 err=" + Marshal.GetLastWin32Error() + " flag=0x" + flag.ToString("X"));
+            }
+            else
+            {
+                RealSendOk++;
+            }
         }
     }
 }
