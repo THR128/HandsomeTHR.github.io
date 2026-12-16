@@ -99,9 +99,12 @@ namespace GamepadMouse
         }
 
         public Config Config { get { return cfg; } }
+        internal Mouse MouseLayer { get { return mouse; } }
         public bool DryRun { get; set; }
         /// <summary>锁屏辅助里关掉「按住 Start 退出」，免得把常驻辅助进程弄没了。</summary>
         public bool AllowExit = true;
+        /// <summary>注入门控（锁屏辅助用）：在 Tick 线程里调用，返回 false 时这一帧不注入并松开按键。</summary>
+        public Func<bool> DesktopGate;
         public bool Paused { get { return router.Paused; } }
         public double Sensitivity { get { return router.Sensitivity; } }
         public bool LeftHeld { get { return mouse.LeftHeld; } }
@@ -361,6 +364,25 @@ namespace GamepadMouse
         /// <summary>一帧处理。自检会直接调它，不启动线程。</summary>
         public void Tick(PadState st, bool connected, double dt)
         {
+            if (DesktopGate != null && !DesktopGate())
+            {
+                // 当前不在该注入的桌面（比如锁屏辅助在解锁状态下）：松开按键，同步按键边沿，等切到目标桌面再接管
+                mouse.ReleaseAll();
+                router.Reset();
+                prevButtons.Clear();
+                if (st != null)
+                {
+                    foreach (string k in st.Buttons.Keys) prevButtons.Add(k);
+                }
+                Connected = connected;
+                if (connected && st != null)
+                {
+                    Backend = st.Backend;
+                    Device = st.DeviceName;
+                }
+                return;
+            }
+
             if (!connected)
             {
                 Connected = false;
